@@ -1,0 +1,22 @@
+# 扫描输出（含敏感路径信息，不提交）
+scan_output/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 临时测试脚本
+check_*.py
+tmp_*.py
+
+# 开发预览截图
+scripts/report_preview*.png
+
+# 会话/清理/迁移日志（含敏感路径信息）
+*_log.json
+session_log.json
+
+# 系统文件
+Thumbs.db
+.DS_Store

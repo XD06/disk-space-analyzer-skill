@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>磁盘分析报告 · C:</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.2/dist/chartjs-chart-treemap.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f8f9fb;
+    --bg-card: #ffffff;
+    --bg-inset: #f1f3f7;
+    --border: #e5e8ee;
+    --border-light: #eef0f4;
+    --text: #1a1d26;
+    --text-secondary: #5f6678;
+    --text-tertiary: #929aab;
+    --accent: #4f56d9;
+    --accent-light: #eef0fd;
+    --accent-glow: rgba(79,86,217,0.06);
+    --green: #10b981;
+    --green-bg: #ecfdf5;
+    --yellow: #d97706;
+    --yellow-bg: #fffbeb;
+    --blue: #2563eb;
+    --blue-bg: #eff6ff;
+    --red: #dc2626;
+    --purple: #7c3aed;
+    --amber: #d97706;
+    --cyan: #0891b2;
+    --radius: 16px;
+    --radius-sm: 10px;
+    --shadow: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.03);
+    --shadow-md: 0 4px 12px rgba(0,0,0,0.05), 0 1px 3px rgba(0,0,0,0.03);
+  }
+  html { font-size: 15px; -webkit-font-smoothing: antialiased; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100dvh;
+  }
+  code, pre, .mono {
+    font-family: 'SF Mono', SFMono-Regular, 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+    font-size: 0.9em;
+  }
+
+  .container { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+  @media (max-width: 768px) { .container { padding: 0 16px; } }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  @media (max-width: 900px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+  /* ===== Header ===== */
+  .header {
+    padding: 48px 0 0;
+    margin-bottom: 24px;
+  }
+  .header-top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .drive-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 16px 4px 12px;
+    border-radius: 100px;
+    background: var(--accent-light);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--accent);
+    letter-spacing: -0.01em;
+  }
+  .drive-badge::before {
+    content: '';
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .header h1 {
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.25;
+    color: var(--text);
+  }
+  .header-meta {
+    color: var(--text-tertiary);
+    font-size: 0.82rem;
+  }
+  .header-meta span { margin: 0 6px; color: var(--border); }
+
+  /* ===== Drive Status Card ===== */
+  .drive-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px 28px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+  }
+  .drive-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr) 2fr;
+    gap: 16px;
+    align-items: center;
+  }
+  @media (max-width: 900px) {
+    .drive-grid { grid-template-columns: repeat(3, 1fr); }
+    .drive-grid .progress-wrap { grid-column: 1 / -1; }
+  }
+  .drive-stat .label {
+    font-size: 0.7rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    margin-bottom: 4px;
+  }
+  .drive-stat .value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .drive-stat .value.gb { font-size: 1.1rem; font-weight: 400; color: var(--text-secondary); }
+  .drive-stat .sub {
+    font-size: 0.78rem;
+    color: var(--text-tertiary);
+    margin-top: 2px;
+  }
+  .drive-stat .value.used { color: var(--accent); }
+  .drive-stat .value.free { color: var(--green); }
+
+  .progress-wrap { min-width: 200px; }
+  .progress-bar {
+    height: 10px;
+    background: var(--bg-inset);
+    border-radius: 100px;
+    overflow: hidden;
+    display: flex;
+    gap: 2px;
+    padding: 1px;
+  }
+  .progress-bar .seg {
+    height: 100%;
+    border-radius: 100px;
+    transition: width 1s cubic-bezier(0.16,1,0.3,1);
+  }
+  .pct-used {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    margin-top: 8px;
+  }
+  .legend-row {
+    display: flex;
+    gap: 14px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .legend-row span {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .legend-row .swatch {
+    width: 8px; height: 8px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  /* ===== Cards ===== */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .card-header {
+    padding: 18px 22px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .card-header h2 {
+    font-size: 0.88rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .card-header .badge {
+    font-size: 0.68rem;
+    padding: 3px 10px;
+    border-radius: 100px;
+    background: var(--bg-inset);
+    color: var(--text-tertiary);
+    font-weight: 500;
+  }
+  .card-body { padding: 14px 22px 20px; }
+
+  .chart-wrap {
+    position: relative;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+  }
+  .chart-wrap canvas { max-width: 100%; }
+
+  /* ===== Table ===== */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.82rem;
+  }
+  thead th {
+    text-align: left;
+    padding: 10px 12px;
+    font-weight: 500;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-tertiary);
+    border-bottom: 2px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    background: var(--bg-card);
+  }
+  thead th:hover { color: var(--text); }
+  thead th::after {
+    content: ' ↕';
+    opacity: 0.25;
+    font-size: 0.65rem;
+  }
+  thead th.sort-asc::after { content: ' ↑'; opacity: 1; color: var(--accent); }
+  thead th.sort-desc::after { content: ' ↓'; opacity: 1; color: var(--accent); }
+  tbody td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-light);
+    color: var(--text-secondary);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: var(--accent-light); color: var(--text); }
+  .path-cell {
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+  .path-cell span { direction: ltr; display: inline-block; }
+  .size-text { font-weight: 600; color: var(--text); }
+  .size-bar {
+    display: inline-block;
+    height: 6px;
+    border-radius: 100px;
+    margin-right: 8px;
+    vertical-align: middle;
+    min-width: 16px;
+  }
+  .pct-text { color: var(--text-tertiary); font-size: 0.74rem; }
+  .cat-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 100px;
+    font-size: 0.66rem;
+    font-weight: 500;
+  }
+
+  /* ===== Tree ===== */
+  .tree-wrap { font-size: 0.82rem; }
+  .tree-node { position: relative; }
+  .tree-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: default;
+  }
+  .tree-row:hover { background: var(--accent-light); }
+  .tree-toggle {
+    width: 20px; height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.6rem;
+    color: var(--text-tertiary);
+    flex-shrink: 0;
+    user-select: none;
+    transition: transform 0.15s ease;
+  }
+  .tree-toggle:hover { background: var(--bg-inset); }
+  .tree-toggle.open { transform: rotate(90deg); }
+  .tree-spacer { width: 20px; flex-shrink: 0; }
+  .tree-icon { flex-shrink: 0; font-size: 0.85rem; opacity: 0.5; }
+  .tree-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text); }
+  .tree-size { font-weight: 600; color: var(--text); white-space: nowrap; min-width: 64px; text-align: right; }
+  .tree-pct { color: var(--text-tertiary); font-size: 0.74rem; white-space: nowrap; width: 40px; text-align: right; }
+  .tree-bar-wrap { width: 100px; flex-shrink: 0; }
+  .tree-bar { height: 6px; background: var(--bg-inset); border-radius: 100px; overflow: hidden; }
+  .tree-bar .fill { height: 100%; border-radius: 100px; }
+  .tree-children { padding-left: 24px; display: none; }
+  .tree-children.open { display: block; }
+
+  /* ===== AI ===== */
+  .ai-card {
+    padding: 18px 20px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    box-shadow: var(--shadow);
+  }
+  .ai-card h3 {
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .ai-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-light);
+  }
+  .ai-item:last-child { border-bottom: none; }
+  .ai-item .tag {
+    font-size: 0.65rem;
+    padding: 2px 8px;
+    border-radius: 100px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ai-item .name { flex: 1; font-weight: 500; color: var(--text); }
+  .ai-item .size { font-weight: 600; color: var(--text); white-space: nowrap; }
+  .ai-item .action {
+    padding: 4px 12px;
+    border-radius: 100px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.73rem;
+    cursor: pointer;
+    transition: all 0.12s ease;
+    white-space: nowrap;
+  }
+  .ai-item .action:hover {
+    background: var(--accent-light);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .divider { height: 1px; background: var(--border); margin: 24px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- ===== HEADER ===== -->
+  <header class="header">
+    <div class="header-top">
+      <span class="drive-badge">C:</span>
+      <span class="header-meta">
+        全量扫描 <span>·</span> 2026-06-28 10:30
+        <span>·</span> 8,432 个目录 <span>·</span> 124,581 个文件
+        <span>·</span> 12s
+      </span>
+    </div>
+    <h1>C 盘 · 空间占用分析</h1>
+  </header>
+
+  <!-- ===== DRIVE STATUS ===== -->
+  <div class="drive-card">
+    <div class="drive-grid">
+      <div class="drive-stat">
+        <div class="label">总容量</div>
+        <div class="value">199 <span class="gb">GB</span></div>
+      </div>
+      <div class="drive-stat">
+        <div class="label">已使用</div>
+        <div class="value used">143 <span class="gb">GB</span></div>
+        <div class="sub">占总容量 72%</div>
+      </div>
+      <div class="drive-stat">
+        <div class="label">剩余</div>
+        <div class="value free">56 <span class="gb">GB</span></div>
+        <div class="sub">可用空间 28%</div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-bar">
+          <div class="seg" style="width:38.8%;background:#4f56d9"></div>
+          <div class="seg" style="width:11.8%;background:#3b82f6"></div>
+          <div class="seg" style="width:5.5%;background:#f59e0b"></div>
+          <div class="seg" style="width:12.5%;background:#dc2626"></div>
+          <div class="seg" style="width:2.1%;background:#929aab"></div>
+        </div>
+        <div class="legend-row">
+          <span><span class="swatch" style="background:#4f56d9"></span>Users 77 GB</span>
+          <span><span class="swatch" style="background:#3b82f6"></span>Windows 24 GB</span>
+          <span><span class="swatch" style="background:#f59e0b"></span>Programs 11 GB</span>
+          <span><span class="swatch" style="background:#dc2626"></span>System 25 GB</span>
+          <span><span class="swatch" style="background:#929aab"></span>Other 4 GB</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== CHARTS ===== -->
+  <div class="grid-2" style="margin-bottom:24px">
+    <div class="card">
+      <div class="card-header"><h2>占用构成 · 类别分布</h2><span class="badge">环形图</span></div>
+      <div class="card-body">
+        <div class="chart-wrap" style="height:290px"><canvas id="donutChart"></canvas></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>Top 15 目录</h2><span class="badge">横向条形图</span></div>
+      <div class="card-body">
+        <div class="chart-wrap" style="height:290px"><canvas id="barChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== TREEMAP ===== -->
+  <div class="card" style="margin-bottom:24px">
+    <div class="card-header"><h2>磁盘占用方视图</h2><span class="badge">面积越大占比越高 · 可点击钻取</span></div>
+    <div class="card-body">
+      <div class="chart-wrap" style="height:340px"><canvas id="treemapChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- ===== TABLES ===== -->
+  <div class="grid-2" style="margin-bottom:24px">
+    <div class="card">
+      <div class="card-header"><h2>前 20 大目录</h2><span class="badge">点击表头排序</span></div>
+      <div class="card-body table-wrap">
+        <table id="dirTable">
+          <thead><tr><th data-sort="rank">#</th><th data-sort="path">路径</th><th data-sort="size">大小</th><th data-sort="pct">占比</th></tr></thead>
+          <tbody id="dirTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>前 20 大文件</h2><span class="badge">点击表头排序</span></div>
+      <div class="card-body table-wrap">
+        <table id="fileTable">
+          <thead><tr><th data-sort="rank">#</th><th data-sort="path">路径</th><th data-sort="size">大小</th><th data-sort="cat">类别</th></tr></thead>
+          <tbody id="fileTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== AI RECOMMENDATIONS ===== -->
+  <div style="margin-bottom:24px">
+    <div class="grid-3">
+      <div class="ai-card" style="border-left:3px solid var(--green)">
+        <h3 style="color:var(--green)">安全清理</h3>
+        <div id="aiSafe"></div>
+      </div>
+      <div class="ai-card" style="border-left:3px solid var(--yellow)">
+        <h3 style="color:var(--yellow)">需确认</h3>
+        <div id="aiCaution"></div>
+      </div>
+      <div class="ai-card" style="border-left:3px solid var(--blue)">
+        <h3 style="color:var(--blue)">系统优化</h3>
+        <div id="aiSystem"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== DIRECTORY TREE ===== -->
+  <div class="card" style="margin-bottom:48px">
+    <div class="card-header"><h2>完整目录树</h2><span class="badge">点击 ▶ 展开</span></div>
+    <div class="card-body tree-wrap" id="treeRoot"></div>
+  </div>
+
+</div>
+
+<script>
+const DATA = {
+  categories: [
+    { name: 'AppData\\Local', display: 'AppData/Local', size_gb: 49.5, pct: 24.9, color: '#4f56d9' },
+    { name: '系统隐藏文件', size_gb: 24.9, pct: 12.5, color: '#dc2626' },
+    { name: 'Windows', size_gb: 23.6, pct: 11.9, color: '#3b82f6' },
+    { name: '用户数据', size_gb: 19.3, pct: 9.7, color: '#7c3aed' },
+    { name: 'Program Files', size_gb: 10.9, pct: 5.5, color: '#f59e0b' },
+    { name: 'AppData\\Roaming', size_gb: 7.8, pct: 3.9, color: '#8b5cf6' },
+    { name: '包管理缓存', size_gb: 6.2, pct: 3.1, color: '#0891b2' },
+    { name: 'ProgramData', size_gb: 1.5, pct: 0.8, color: '#6b7280' },
+    { name: '其他', size_gb: 0.5, pct: 0.3, color: '#adb5bd' },
+  ],
+  topDirs: [
+    { rank: 1, path: 'C:\\Users\\dsk\\AppData\\Local', size_gb: 49.5, pct: 24.9 },
+    { rank: 2, path: 'C:\\Windows\\System32', size_gb: 8.2, pct: 4.1 },
+    { rank: 3, path: 'C:\\Users\\dsk\\AppData\\Roaming', size_gb: 7.8, pct: 3.9 },
+    { rank: 4, path: 'C:\\Users\\dsk\\.gemini', size_gb: 4.7, pct: 2.4 },
+    { rank: 5, path: 'C:\\Users\\dsk\\Desktop', size_gb: 4.7, pct: 2.4 },
+    { rank: 6, path: 'C:\\Program Files (x86)\\Microsoft', size_gb: 2.3, pct: 1.2 },
+    { rank: 7, path: 'C:\\Users\\dsk\\Downloads', size_gb: 2.1, pct: 1.1 },
+    { rank: 8, path: 'C:\\Users\\dsk\\.cache', size_gb: 2.0, pct: 1.0 },
+    { rank: 9, path: 'C:\\Program Files\\MySQL', size_gb: 1.8, pct: 0.9 },
+    { rank: 10, path: 'C:\\Program Files\\Google', size_gb: 0.9, pct: 0.5 },
+  ],
+  largeFiles: [
+    { rank: 1, path: 'C:\\pagefile.sys', size_gb: 19.4, cat: 'system' },
+    { rank: 2, path: 'C:\\Users\\dsk\\AppData\\Local\\wsl\\ext4.vhdx', size_gb: 12.5, cat: 'wsl' },
+    { rank: 3, path: 'C:\\hiberfil.sys', size_gb: 5.5, cat: 'system' },
+    { rank: 4, path: 'C:\\Windows\\System32\\config\\SOFTWARE', size_gb: 1.2, cat: 'system' },
+    { rank: 5, path: 'C:\\swapfile.sys', size_gb: 0.02, cat: 'system' },
+  ],
+  recommendations: {
+    safe: [
+      { name: 'npm 缓存', size_gb: 5.2, cmd: 'npm cache clean --force' },
+      { name: 'uv 缓存', size_gb: 1.0, cmd: 'uv cache clean' },
+      { name: 'pip 缓存', size_gb: 0.6, cmd: 'pip cache purge' },
+      { name: '临时文件 Temp', size_gb: 0.8, cmd: 'cleanmgr' },
+    ],
+    caution: [
+      { name: 'Gemini 旧备份', size_gb: 1.4, cmd: 'rm ~/.gemini/antigravity-backup' },
+      { name: 'Chrome 缓存', size_gb: 0.7, cmd: 'Chrome 清除缓存' },
+    ],
+    system: [
+      { name: 'pagefile.sys', size_gb: 19.4, desc: '可手动设为 16 GB (释放 3 GB)' },
+      { name: 'hiberfil.sys', size_gb: 5.5, desc: '已减半，可进一步关闭 powercfg -h off' },
+      { name: 'WSL 虚拟磁盘', size_gb: 12.5, desc: 'WSL 使用中，跳过' },
+    ],
+  },
+  treemapData: [
+    { n: 'Users', v: 77.3, c: '#4f56d9' },
+    { n: 'System Files', v: 24.9, c: '#dc2626' },
+    { n: 'Windows', v: 23.6, c: '#3b82f6' },
+    { n: 'Program Files', v: 10.9, c: '#f59e0b' },
+    { n: 'Others', v: 6.5, c: '#929aab' },
+  ],
+  tree: [
+    { p: 'C:\\', s: 199, pc: 100, kids: [
+      { p: 'Users', s: 77.3, pc: 38.8, kids: [
+        { p: 'dsk', s: 76.1, pc: 38.2, kids: [
+          { p: 'AppData\\Local', s: 49.5, pc: 24.9, kids: [] },
+          { p: 'AppData\\Roaming', s: 7.8, pc: 3.9, kids: [] },
+          { p: 'Desktop', s: 4.7, pc: 2.4, kids: [] },
+          { p: '.gemini', s: 4.7, pc: 2.4, kids: [] },
+          { p: 'Downloads', s: 2.1, pc: 1.1, kids: [] },
+        ]},
+        { p: 'Public', s: 0.7, pc: 0.4, kids: [] },
+      ]},
+      { p: 'pagefile.sys', s: 19.4, pc: 9.7, kids: [] },
+      { p: 'Windows', s: 23.6, pc: 11.9, kids: [
+        { p: 'System32', s: 8.2, pc: 4.1, kids: [] },
+        { p: 'WinSxS', s: 4.5, pc: 2.3, kids: [] },
+      ]},
+      { p: 'hiberfil.sys', s: 5.5, pc: 2.8, kids: [] },
+      { p: 'Program Files', s: 6.7, pc: 3.4, kids: [
+        { p: 'MySQL', s: 1.8, pc: 0.9, kids: [] },
+        { p: 'Google', s: 0.9, pc: 0.5, kids: [] },
+      ]},
+      { p: 'Program Files (x86)', s: 4.2, pc: 2.1, kids: [] },
+      { p: 'ProgramData', s: 1.5, pc: 0.8, kids: [] },
+    ]},
+  ],
+};
+
+// ===== DONUT =====
+new Chart(document.getElementById('donutChart'), {
+  type: 'doughnut',
+  data: {
+    labels: DATA.categories.map(d => d.display || d.name),
+    datasets: [{
+      data: DATA.categories.map(d => d.size_gb),
+      backgroundColor: DATA.categories.map(d => d.color + 'dd'),
+      borderColor: '#ffffff',
+      borderWidth: 3,
+      hoverOffset: 10,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    cutout: '65%',
+    plugins: {
+      legend: {
+        position: 'right',
+        labels: { padding: 14, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '500' } }
+      },
+      tooltip: {
+        backgroundColor: '#ffffff', titleColor: '#1a1d26', bodyColor: '#5f6678',
+        borderColor: '#e5e8ee', borderWidth: 1, padding: 12, cornerRadius: 10,
+        boxPadding: 4, usePointStyle: true,
+        callbacks: {
+          label: ctx => {
+            const total = DATA.categories.reduce((a,b) => a + b.size_gb, 0);
+            return ` ${ctx.label}: ${ctx.parsed} GB  (${(ctx.parsed/total*100).toFixed(1)}%)`;
+          }
+        }
+      }
+    }
+  }
+});
+
+// ===== BAR =====
+const top15 = DATA.topDirs.slice(0, 15).reverse();
+new Chart(document.getElementById('barChart'), {
+  type: 'bar',
+  data: {
+    labels: top15.map(d => d.path.split('\\').pop()),
+    datasets: [{
+      data: top15.map(d => d.size_gb),
+      backgroundColor: '#4f56d9cc',
+      hoverBackgroundColor: '#4f56d9',
+      borderRadius: 4,
+      borderSkipped: false,
+    }]
+  },
+  options: {
+    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: '#ffffff', titleColor: '#1a1d26', bodyColor: '#5f6678',
+        borderColor: '#e5e8ee', borderWidth: 1, padding: 12, cornerRadius: 10,
+        callbacks: {
+          title: () => '',
+          label: ctx => {
+            const d = DATA.topDirs[14 - ctx.dataIndex];
+            return ` ${d.path}  —  ${d.size_gb} GB  (${d.pct}%)`;
+          }
+        }
+      }
+    },
+    scales: {
+      x: {
+        grid: { color: '#eef0f4' },
+        ticks: { callback: v => v + ' GB', font: { size: 10 }, color: '#929aab' }
+      },
+      y: {
+        grid: { display: false },
+        ticks: { font: { size: 10, weight: '500' }, color: '#5f6678' }
+      }
+    }
+  }
+});
+
+// ===== TREEMAP =====
+new Chart(document.getElementById('treemapChart'), {
+  type: 'treemap',
+  data: {
+    datasets: [{
+      tree: DATA.treemapData.map(d => ({ name: d.n, size: d.v, color: d.c })),
+      key: 'size', groups: ['name'],
+      labels: { display: true, color: '#ffffff', font: { size: 12, weight: '600' } },
+      captions: { display: true, color: 'rgba(255,255,255,0.7)', font: { size: 10 } },
+      spacing: 3, borderRadius: 6,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: '#ffffff', titleColor: '#1a1d26', bodyColor: '#5f6678',
+        borderColor: '#e5e8ee', borderWidth: 1, padding: 12, cornerRadius: 10,
+        callbacks: {
+          title: items => items[0].dataset.data[items[0].dataIndex].name,
+          label: ctx => ` ${ctx.dataset.data[ctx.dataIndex].size} GB  (${(ctx.dataset.data[ctx.dataIndex].size/143*100).toFixed(1)}%)`
+        }
+      }
+    }
+  }
+});
+
+// ===== TABLES =====
+function renderTable(id, data, cols) {
+  const tbody = document.getElementById(id + 'Body');
+  function renderRows(d) {
+    return d.map(row => {
+      const cells = cols.map(c => {
+        if (c.key === 'path') {
+          let tag = '';
+          if (row.cat) {
+            const isSys = row.cat === 'system';
+            tag = `<span class="cat-tag" style="background:${isSys ? '#fef2f2' : '#ecfdf5'};color:${isSys ? '#dc2626' : '#059669'}">${isSys ? 'system' : 'wsl'}</span> `;
+          }
+          return `<td class="path-cell"><span>${tag}${row.path}</span></td>`;
+        }
+        if (c.key === 'size') return `<td><span class="size-text">${row.size_gb.toFixed(1)}</span> GB</td>`;
+        if (c.key === 'pct') return `<td><div style="display:flex;align-items:center;gap:8px"><div class="size-bar" style="width:${Math.max(row.pct * 3, 16)}px;background:#4f56d9"></div><span class="pct-text">${row.pct}%</span></div></td>`;
+        if (c.key === 'rank') return `<td style="color:var(--text-tertiary)">${row.rank}</td>`;
+        return `<td>${row[c.key]}</td>`;
+      });
+      return '<tr>' + cells.join('') + '</tr>';
+    }).join('');
+  }
+  tbody.innerHTML = renderRows(data);
+  const ths = document.getElementById(id).querySelectorAll('th[data-sort]');
+  let ss = { key: null, asc: true };
+  ths.forEach(th => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (ss.key === key) ss.asc = !ss.asc;
+      else { ss.key = key; ss.asc = true; }
+      ths.forEach(t => t.classList.remove('sort-asc', 'sort-desc'));
+      th.classList.add(ss.asc ? 'sort-asc' : 'sort-desc');
+      const sorted = [...data].sort((a,b) => {
+        const va = a[key], vb = b[key];
+        if (typeof va === 'number') return ss.asc ? va - vb : vb - va;
+        return ss.asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+      });
+      tbody.innerHTML = renderRows(sorted);
+    });
+  });
+}
+renderTable('dirTable', DATA.topDirs, [{ key: 'rank' }, { key: 'path' }, { key: 'size' }, { key: 'pct' }]);
+renderTable('fileTable', DATA.largeFiles, [{ key: 'rank' }, { key: 'path' }, { key: 'size' }, { key: 'cat' }]);
+
+// ===== AI =====
+function renderAI(id, items) {
+  const el = document.getElementById(id);
+  if (!items || !items.length) {
+    el.innerHTML = '<div style="color:var(--text-tertiary);padding:8px 0;font-size:0.82rem">暂无</div>';
+    return;
+  }
+  el.innerHTML = items.map(i => `
+    <div class="ai-item">
+      <span class="name">${i.name}</span>
+      <span class="size">${i.size_gb.toFixed(1)} GB</span>
+      <button class="action" onclick="alert('执行: ${(i.cmd || i.desc || '').replace(/'/g, "\\'")}')">查看</button>
+    </div>
+  `).join('');
+}
+renderAI('aiSafe', DATA.recommendations.safe);
+renderAI('aiCaution', DATA.recommendations.caution);
+renderAI('aiSystem', DATA.recommendations.system);
+
+// ===== TREE =====
+function buildTree(nodes, parent) {
+  nodes.forEach(n => {
+    const hasKids = n.kids && n.kids.length > 0;
+    const row = document.createElement('div');
+    row.className = 'tree-row';
+    if (hasKids) {
+      const tog = document.createElement('span');
+      tog.className = 'tree-toggle'; tog.textContent = '▶';
+      tog.addEventListener('click', () => {
+        tog.classList.toggle('open');
+        const next = row.nextElementSibling;
+        if (next) next.classList.toggle('open');
+      });
+      row.appendChild(tog);
+    } else {
+      const sp = document.createElement('span');
+      sp.className = 'tree-spacer'; row.appendChild(sp);
+    }
+    const ic = document.createElement('span');
+    ic.className = 'tree-icon';
+    ic.textContent = hasKids ? '📁' : '📄';
+    row.appendChild(ic);
+    const lb = document.createElement('span');
+    lb.className = 'tree-label'; lb.textContent = n.p;
+    row.appendChild(lb);
+    const bw = document.createElement('div');
+    bw.className = 'tree-bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'tree-bar';
+    const fill = document.createElement('div');
+    fill.className = 'fill';
+    fill.style.width = Math.min(n.pc * 2.5, 100) + '%';
+    fill.style.background = '#4f56d9';
+    bar.appendChild(fill); bw.appendChild(bar); row.appendChild(bw);
+    const sz = document.createElement('span');
+    sz.className = 'tree-size'; sz.textContent = n.s.toFixed(1) + ' GB';
+    row.appendChild(sz);
+    const pc = document.createElement('span');
+    pc.className = 'tree-pct'; pc.textContent = n.pc + '%';
+    row.appendChild(pc);
+    parent.appendChild(row);
+    if (hasKids) {
+      const wr = document.createElement('div');
+      wr.className = 'tree-children';
+      row.querySelector('.tree-toggle')?.addEventListener('click', () => wr.classList.toggle('open'));
+      parent.appendChild(wr);
+      buildTree(n.kids, wr);
+    }
+  });
+}
+buildTree(DATA.tree, document.getElementById('treeRoot'));
+</script>
+</body>
+</html>

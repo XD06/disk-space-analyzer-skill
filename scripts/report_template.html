@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>磁盘分析报告 · {{DRIVE_LETTER}}:</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.2/dist/chartjs-chart-treemap.min.js"></script>
+<style>
+.fallback-treemap{display:flex;flex-wrap:wrap;gap:8px;padding:4px;min-height:200px}
+.fallback-treemap .ft-item{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;font-weight:600;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,0.3);width:130px;height:100px;font-size:0.78rem;flex:0 0 auto}
+.ft-item .ft-label{font-size:0.65rem;opacity:0.85;word-break:break-all;text-align:center;line-height:1.2}
+</style>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f8f9fb;
+    --bg-card: #ffffff;
+    --bg-inset: #f1f3f7;
+    --border: #e5e8ee;
+    --border-light: #eef0f4;
+    --text: #1a1d26;
+    --text-secondary: #5f6678;
+    --text-tertiary: #929aab;
+    --accent: #4f56d9;
+    --accent-light: #eef0fd;
+    --green: #10b981;
+    --yellow: #d97706;
+    --blue: #2563eb;
+    --red: #dc2626;
+    --radius: 16px;
+    --shadow: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.03);
+  }
+  html { font-size: 15px; -webkit-font-smoothing: antialiased; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100dvh;
+  }
+  code, pre, .mono {
+    font-family: 'SF Mono', SFMono-Regular, 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+    font-size: 0.9em;
+  }
+  .container { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+  @media (max-width: 768px) { .container { padding: 0 16px; } }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  @media (max-width: 900px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+  .header { padding: 48px 0 0; margin-bottom: 24px; }
+  .header-top { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+  .drive-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 16px 4px 12px; border-radius: 100px;
+    background: var(--accent-light);
+    font-size: 0.85rem; font-weight: 600; color: var(--accent);
+    letter-spacing: -0.01em;
+  }
+  .drive-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .header h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.025em; line-height: 1.25; }
+  .header-meta { color: var(--text-tertiary); font-size: 0.82rem; }
+  .header-meta span { margin: 0 6px; color: var(--border); }
+
+  .drive-card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 24px 28px; margin-bottom: 24px; box-shadow: var(--shadow);
+  }
+  .drive-grid { display: grid; grid-template-columns: repeat(3, 1fr) 2fr; gap: 16px; align-items: center; }
+  @media (max-width: 900px) { .drive-grid { grid-template-columns: repeat(3, 1fr); }
+    .drive-grid .progress-wrap { grid-column: 1 / -1; } }
+  .drive-stat .label { font-size: 0.7rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-tertiary); margin-bottom: 4px; }
+  .drive-stat .value { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .drive-stat .value .gb { font-size: 1.1rem; font-weight: 400; color: var(--text-secondary); }
+  .drive-stat .sub { font-size: 0.78rem; color: var(--text-tertiary); margin-top: 2px; }
+  .drive-stat .value.used { color: var(--accent); }
+  .drive-stat .value.free { color: var(--green); }
+  .progress-wrap { min-width: 200px; }
+  .progress-bar { height: 10px; background: var(--bg-inset); border-radius: 100px; overflow: hidden; display: flex; gap: 2px; padding: 1px; }
+  .progress-bar .seg { height: 100%; border-radius: 100px; transition: width 1s cubic-bezier(0.16,1,0.3,1); }
+  .legend-row { display: flex; gap: 14px; margin-top: 10px; flex-wrap: wrap; }
+  .legend-row span { font-size: 0.72rem; color: var(--text-secondary); display: flex; align-items: center; gap: 5px; }
+  .legend-row .swatch { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
+  .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+  @media (max-width: 900px) { .action-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .action-grid { grid-template-columns: 1fr; } }
+  .action-card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; box-shadow: var(--shadow); min-height: 112px;
+  }
+  .action-card .kicker { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-tertiary); margin-bottom: 8px; }
+  .action-card .metric { font-size: 1.5rem; font-weight: 750; letter-spacing: -0.02em; line-height: 1; }
+  .action-card .metric small { font-size: 0.85rem; font-weight: 500; color: var(--text-secondary); }
+  .action-card .hint { color: var(--text-secondary); font-size: 0.76rem; line-height: 1.45; margin-top: 10px; }
+  .insight-card {
+    background: #fff; border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; margin-bottom: 24px; box-shadow: var(--shadow);
+  }
+  .insight-card h2 { font-size: 0.9rem; margin-bottom: 8px; }
+  .insight-list { display: grid; gap: 8px; color: var(--text-secondary); font-size: 0.82rem; }
+  .insight-list div { display: grid; grid-template-columns: 150px 1fr; gap: 10px; }
+  .insight-list strong { color: var(--text); }
+
+  .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+  .card-header { padding: 18px 22px 12px; display: flex; align-items: center; justify-content: space-between; }
+  .card-header h2 { font-size: 0.88rem; font-weight: 600; letter-spacing: -0.01em; }
+  .card-header .badge { font-size: 0.68rem; padding: 3px 10px; border-radius: 100px; background: var(--bg-inset); color: var(--text-tertiary); font-weight: 500; }
+  .card-body { padding: 14px 22px 20px; }
+  .chart-wrap { position: relative; width: 100%; display: flex; justify-content: center; }
+  .chart-wrap canvas { max-width: 100%; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; }
+  thead th {
+    text-align: left; padding: 10px 12px; font-weight: 500; font-size: 0.7rem;
+    text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);
+    border-bottom: 2px solid var(--border); cursor: pointer; user-select: none; white-space: nowrap;
+    position: sticky; top: 0; background: var(--bg-card);
+  }
+  thead th:hover { color: var(--text); }
+  thead th::after { content: ' ↕'; opacity: 0.25; font-size: 0.65rem; }
+  thead th.sort-asc::after { content: ' ↑'; opacity: 1; color: var(--accent); }
+  thead th.sort-desc::after { content: ' ↓'; opacity: 1; color: var(--accent); }
+  tbody td { padding: 9px 12px; border-bottom: 1px solid var(--border-light); color: var(--text-secondary); vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: var(--accent-light); color: var(--text); }
+  .path-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path-sub { display:block; color: var(--text-tertiary); font-size: 0.68rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .size-text { font-weight: 600; color: var(--text); }
+  .size-bar { display: inline-block; height: 6px; border-radius: 100px; margin-right: 8px; vertical-align: middle; min-width: 16px; }
+  .pct-text { color: var(--text-tertiary); font-size: 0.74rem; }
+
+  .cat-tag { display: inline-block; padding: 2px 8px; border-radius: 100px; font-size: 0.66rem; font-weight: 500; }
+  .risk-safe { background:#ecfdf5; color:#047857; }
+  .risk-recommended { background:#fffbeb; color:#b45309; }
+  .risk-deep { background:#f1f5f9; color:#475569; }
+  .risk-review { background:#eef0fd; color:#4f56d9; }
+  .ai-card { padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-card); box-shadow: var(--shadow); }
+  .ai-card h3 { font-size: 0.82rem; font-weight: 600; margin-bottom: 14px; display: flex; align-items: center; gap: 7px; }
+  .ai-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border-light); }
+  .ai-item:last-child { border-bottom: none; }
+  .ai-item .name { flex: 1; font-weight: 500; color: var(--text); }
+  .ai-item .size { font-weight: 600; color: var(--text); white-space: nowrap; }
+  .ai-item .cmd { font-size: 0.7rem; color: var(--text-tertiary); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+
+  .tree-wrap { font-size: 0.82rem; }
+  .tree-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: default; }
+  .tree-row:hover { background: var(--accent-light); }
+  .tree-toggle { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; cursor: pointer; font-size: 0.6rem; color: var(--text-tertiary); flex-shrink: 0; user-select: none; transition: transform 0.15s ease; }
+  .tree-toggle:hover { background: var(--bg-inset); }
+  .tree-toggle.open { transform: rotate(90deg); }
+  .tree-spacer { width: 20px; flex-shrink: 0; }
+  .tree-icon { flex-shrink: 0; font-size: 0.85rem; opacity: 0.5; }
+  .tree-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .tree-size { font-weight: 600; white-space: nowrap; min-width: 64px; text-align: right; }
+  .tree-pct { color: var(--text-tertiary); font-size: 0.74rem; white-space: nowrap; width: 40px; text-align: right; }
+  .tree-bar-wrap { width: 100px; flex-shrink: 0; }
+  .tree-bar { height: 6px; background: var(--bg-inset); border-radius: 100px; overflow: hidden; }
+  .tree-bar .fill { height: 100%; border-radius: 100px; }
+  .tree-children { padding-left: 24px; display: none; }
+  .tree-children.open { display: block; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="header">
+    <div class="header-top">
+      <span class="drive-badge">{{DRIVE_LETTER}}:</span>
+      <span class="header-meta">
+        全量扫描 <span>·</span> {{SCAN_TIME}}
+        <span>·</span> <span id="dirCount">0</span> 个目录 <span>·</span> <span id="fileCount">0</span> 个文件
+        <span>·</span> <span id="scanDur">0</span>s
+      </span>
+    </div>
+    <h1>{{DRIVE_LETTER}} 盘 · 空间占用分析</h1>
+  </header>
+
+  <div class="drive-card">
+    <div class="drive-grid">
+      <div class="drive-stat">
+        <div class="label">总容量</div>
+        <div class="value"><span id="totalGb">0</span> <span class="gb">GB</span></div>
+      </div>
+      <div class="drive-stat">
+        <div class="label">已使用</div>
+        <div class="value used"><span id="usedGb">0</span> <span class="gb">GB</span></div>
+        <div class="sub">占总容量 <span id="usedPct">0</span>%</div>
+      </div>
+      <div class="drive-stat">
+        <div class="label">剩余</div>
+        <div class="value free"><span id="freeGb">0</span> <span class="gb">GB</span></div>
+        <div class="sub">可用空间 <span id="freePct">0</span>%</div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-bar" id="progressBar"></div>
+        <div class="legend-row" id="legendRow"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="action-grid" id="actionSummary">
+    <div class="action-card">
+      <div class="kicker">已安全清理</div>
+      <div class="metric" style="color:var(--green)"><span id="cleanedGb">0.0</span> <small>GB</small></div>
+      <div class="hint" id="cleanedHint">未检测到清理日志</div>
+    </div>
+    <div class="action-card">
+      <div class="kicker">仍可安全处理</div>
+      <div class="metric" style="color:var(--accent)"><span id="safeGb">0.0</span> <small>GB</small></div>
+      <div class="hint">缓存、临时文件、旧安装包等低风险项目</div>
+    </div>
+    <div class="action-card">
+      <div class="kicker">需确认后处理</div>
+      <div class="metric" style="color:var(--yellow)"><span id="recommendedGb">0.0</span> <small>GB</small></div>
+      <div class="hint">WSL、驱动、备份和应用运行时数据</div>
+    </div>
+    <div class="action-card">
+      <div class="kicker">系统优化空间</div>
+      <div class="metric" style="color:var(--blue)"><span id="deepGb">0.0</span> <small>GB</small></div>
+      <div class="hint" id="nextAction">仅通过系统设置或专用命令处理</div>
+    </div>
+  </div>
+
+  <div class="insight-card" id="categoryNotesCard" style="display:none">
+    <h2>占用说明</h2>
+    <div class="insight-list" id="categoryNotes"></div>
+  </div>
+
+  <div class="grid-2" style="margin-bottom:24px">
+    <div class="card">
+      <div class="card-header"><h2>占用构成</h2><span class="badge">环形图</span></div>
+      <div class="card-body">
+        <div class="chart-wrap" style="height:290px"><canvas id="donutChart"></canvas></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>Top 15 目录</h2><span class="badge">横向条形图</span></div>
+      <div class="card-body">
+        <div class="chart-wrap" style="height:290px"><canvas id="barChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:24px">
+    <div class="card-header"><h2>磁盘占用方视图</h2><span class="badge">面积越大占比越高</span></div>
+    <div class="card-body">
+      <div class="chart-wrap" style="height:340px"><canvas id="treemapChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="grid-2" style="margin-bottom:24px">
+    <div class="card">
+      <div class="card-header"><h2>前 20 大目录</h2><span class="badge">点击表头排序</span></div>
+      <div class="card-body table-wrap">
+        <table id="dirTable">
+          <thead><tr><th data-sort="rank">#</th><th data-sort="path">路径</th><th data-sort="type_label">类型</th><th data-sort="size_gb">大小</th><th data-sort="pct">占比</th><th data-sort="action_hint">建议</th></tr></thead>
+          <tbody id="dirTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>前 20 大文件</h2><span class="badge">点击表头排序</span></div>
+      <div class="card-body table-wrap">
+        <table id="fileTable">
+          <thead><tr><th data-sort="rank">#</th><th data-sort="path">路径</th><th data-sort="size_gb">大小</th><th data-sort="category">类别</th></tr></thead>
+          <tbody id="fileTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-bottom:24px">
+    <div class="grid-3" id="aiSection">
+      <div class="ai-card" style="border-left:3px solid var(--green)">
+        <h3 style="color:var(--green)">安全清理</h3>
+        <div id="aiSafe"></div>
+      </div>
+      <div class="ai-card" style="border-left:3px solid var(--yellow)">
+        <h3 style="color:var(--yellow)">需确认</h3>
+        <div id="aiRecommended"></div>
+      </div>
+      <div class="ai-card" style="border-left:3px solid var(--blue)">
+        <h3 style="color:var(--blue)">系统优化</h3>
+        <div id="aiDeep"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:48px">
+    <div class="card-header"><h2>完整目录树</h2><span class="badge">点击 ▶ 展开</span></div>
+    <div class="card-body tree-wrap" id="treeRoot"></div>
+  </div>
+
+</div>
+
+<script>
+const D = {{DATA_JSON}};
+
+// meta
+if (D.meta) {
+  document.getElementById('dirCount').textContent = D.meta.total_dirs?.toLocaleString() || 0;
+  document.getElementById('fileCount').textContent = D.meta.total_files?.toLocaleString() || 0;
+  document.getElementById('scanDur').textContent = D.meta.duration_sec || 0;
+}
+
+// drive info
+const di = D.drive_info;
+document.getElementById('totalGb').textContent = di.total_gb?.toFixed(1) || 0;
+document.getElementById('usedGb').textContent = di.used_gb?.toFixed(1) || 0;
+document.getElementById('freeGb').textContent = di.free_gb?.toFixed(1) || 0;
+document.getElementById('usedPct').textContent = di.pct_used?.toFixed(1) || 0;
+document.getElementById('freePct').textContent = (100 - (di.pct_used || 0)).toFixed(1);
+
+// action summary
+const action = D.action_summary || {};
+document.getElementById('cleanedGb').textContent = (action.cleaned_gb || 0).toFixed(1);
+document.getElementById('safeGb').textContent = (action.safe_total_gb || 0).toFixed(1);
+document.getElementById('recommendedGb').textContent = (action.recommended_total_gb || 0).toFixed(1);
+document.getElementById('deepGb').textContent = (action.deep_total_gb || 0).toFixed(1);
+document.getElementById('nextAction').textContent = action.next_best_action || '仅通过系统设置或专用命令处理';
+if (action.after_free_gb) {
+  const before = action.before_free_gb ? Number(action.before_free_gb).toFixed(1) + ' GB → ' : '';
+  document.getElementById('cleanedHint').textContent = before + Number(action.after_free_gb).toFixed(1) + ' GB 可用';
+}
+
+// category notes
+if (D.category_notes && Object.keys(D.category_notes).length) {
+  const notesCard = document.getElementById('categoryNotesCard');
+  const notes = document.getElementById('categoryNotes');
+  notes.innerHTML = Object.entries(D.category_notes).map(([name, text]) =>
+    `<div><strong>${name}</strong><span>${text}</span></div>`
+  ).join('');
+  notesCard.style.display = 'block';
+}
+
+// progress bar
+const pb = document.getElementById('progressBar');
+if (D.categories) {
+  const legend = document.getElementById('legendRow');
+  D.categories.forEach((c, i) => {
+    if (c.pct > 0.5) {
+      const color = colorForCategory(c.display || c.name, i);
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      seg.style.width = c.pct + '%';
+      seg.style.background = color;
+      seg.title = `${c.display || c.name}: ${c.size_gb.toFixed(1)} GB`;
+      pb.appendChild(seg);
+      const l = document.createElement('span');
+      l.innerHTML = `<span class="swatch" style="background:${color}"></span>${c.display || c.name} ${c.size_gb.toFixed(1)} GB`;
+      legend.appendChild(l);
+    }
+  });
+}
+
+// ===== CHARTS =====
+Chart.defaults.color = '#5f6678';
+Chart.defaults.borderColor = '#eef0f4';
+Chart.defaults.font.family = "-apple-system, system-ui, sans-serif";
+
+function colorForCategory(name, i) {
+  const n = String(name || '').toLowerCase();
+  if (n.includes('inaccessible')) return '#64748b';
+  if (n.includes('system hidden')) return '#475569';
+  if (n.includes('windows')) return '#3b82f6';
+  if (n.includes('wsl')) return '#f59e0b';
+  if (n.includes('user')) return '#ef4444';
+  if (n.includes('application')) return '#0891b2';
+  if (n.includes('system data')) return '#7c3aed';
+  const pal = ['#4f56d9','#10b981','#d97706','#929aab'];
+  return pal[i % pal.length];
+}
+
+function catColors() {
+  return D.categories.map((c, i) => colorForCategory(c.display || c.name, i));
+}
+
+try {
+  new Chart(document.getElementById('donutChart'), {
+    type: 'doughnut',
+    data: {
+      labels: D.categories.map(c => c.display || c.name),
+      datasets: [{
+        data: D.categories.map(c => c.size_gb),
+        backgroundColor: catColors().map(c => c + 'dd'),
+        borderColor: '#ffffff', borderWidth: 3, hoverOffset: 10,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: '65%',
+      plugins: {
+        legend: { position: 'right', labels: { padding: 14, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '500' } } },
+        tooltip: {
+          background: '#fff', titleColor: '#1a1d26', bodyColor: '#5f6678', borderColor: '#e5e8ee', borderWidth: 1, padding: 10, cornerRadius: 8, usePointStyle: true,
+          callbacks: {
+            label: function(ctx) {
+              var total = ctx.dataset.data.reduce(function(a, b) { return a + b; }, 0);
+              var val = ctx.parsed || 0;
+              var pct = total > 0 ? (val / total * 100).toFixed(1) : 0;
+              return ctx.label + ': ' + val.toFixed(1) + ' GB (' + pct + '%)';
+            }
+          }
+        }
+      }
+    }
+  });
+} catch(e) { console.warn('donut chart error:', e); }
+
+try {
+  const barData = (D.topDirs || D.flattened?.slice(0,15) || []).slice(0, 15).reverse();
+  if (barData.length) {
+    new Chart(document.getElementById('barChart'), {
+      type: 'bar',
+      data: {
+        labels: barData.map(d => d.short_name || (d.path || d.name).split('\\').pop()),
+        datasets: [{ data: barData.map(d => d.size_gb), backgroundColor: barData.map(d => ({safe:'#10b981cc', recommended:'#f59e0bcc', deep:'#64748bcc', review:'#4f56d9cc'}[d.risk] || '#4f56d9cc')), hoverBackgroundColor: '#4f56d9', borderRadius: 4, borderSkipped: false }]
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { title: items => barData[items[0].dataIndex]?.path || '', label: function(ctx) { const d = barData[ctx.dataIndex]; return [(ctx.parsed?.x || 0).toFixed(1) + ' GB', d?.type_label || '', d?.action_hint || '']; } } } },
+        scales: { x: { grid: { color: '#eef0f4' }, ticks: { callback: v => v + ' GB', font: { size: 10 }, color: '#929aab' } }, y: { grid: { display: false }, ticks: { font: { size: 10, weight: '500' }, color: '#5f6678' } } }
+      }
+    });
+  }
+} catch(e) { console.warn('bar chart error:', e); }
+
+try {
+  if (D.treemap?.length) {
+    var tmEl = document.getElementById('treemapChart');
+    if (typeof Chart.controllers !== 'undefined' && Chart.controllers.treemap) {
+      new Chart(tmEl, {
+        type: 'treemap',
+        data: { datasets: [{ tree: D.treemap, key: 'size', groups: ['name'], labels: { display: true, color: '#fff', font: { size: 12, weight: '600' } }, captions: { display: true, color: 'rgba(255,255,255,0.7)', font: { size: 10 } }, spacing: 3, borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(ctx) { var v = ctx.parsed || 0; return (ctx.label || '') + ': ' + v.toFixed(1) + ' GB'; } } } } }
+      });
+    } else {
+      // fallback: render category blocks
+      tmEl.style.display = 'none';
+      var fb = document.getElementById('treemapFallback') || (function(){
+        var d = document.createElement('div'); d.id = 'treemapFallback'; d.className = 'fallback-treemap';
+        tmEl.parentNode.appendChild(d); return d;
+      })();
+      D.treemap.forEach(function(t){
+        var it = document.createElement('div'); it.className = 'ft-item'; it.style.background = t.color || '#6b7280';
+        it.innerHTML = '<div class="ft-label">' + (t.name || '') + '</div>' + t.size.toFixed(1) + ' GB';
+        fb.appendChild(it);
+      });
+    }
+  }
+} catch(e) { console.warn('treemap error:', e); }
+
+// ===== TABLES =====
+function renderTable(id, data, cols) {
+  const tbody = document.getElementById(id + 'Body');
+  if (!data?.length) { tbody.innerHTML = '<tr><td colspan="' + cols.length + '" style="text-align:center;color:var(--text-tertiary);padding:24px">无数据</td></tr>'; return; }
+  function rows(d) {
+    return d.map((r, i) => {
+      if (!r.rank) r.rank = i + 1;
+      return '<tr>' + cols.map(c => {
+        if (c === 'path') {
+          var catVal = r.category || r.cat || '';
+          var riskVal = r.risk || catVal || 'review';
+          var tagText = catVal || r.type_label || '';
+          var tag = tagText ? '<span class="cat-tag risk-' + riskVal + '" style="margin-right:6px">' + tagText + '</span>' : '';
+          var label = r.short_name || r.path || '';
+          var sub = r.short_name ? '<span class="path-sub">' + (r.path || '') + '</span>' : '';
+          return '<td class="path-cell" title="' + (r.path || '') + '">' + tag + label + sub + '</td>';
+        }
+        if (c === 'size') return '<td><span class="size-text">' + (r.size_gb || 0).toFixed(1) + '</span> GB</td>';
+        if (c === 'pct') return '<td><div style="display:flex;align-items:center;gap:8px"><div class="size-bar" style="width:' + Math.max((r.pct||0)*3,16) + 'px;background:#4f56d9"></div><span class="pct-text">' + (r.pct||0) + '%</span></div></td>';
+        if (c === 'rank') return '<td style="color:var(--text-tertiary)">' + (r.rank || i + 1) + '</td>';
+        if (c === 'cat') return '<td>' + (r.category || r.cat || '') + '</td>';
+        if (c === 'type_label') return '<td><span class="cat-tag risk-' + (r.risk || 'review') + '">' + (r.type_label || 'Folder') + '</span></td>';
+        if (c === 'action_hint') return '<td style="color:var(--text-secondary);font-size:0.76rem">' + (r.action_hint || '仅作定位参考') + '</td>';
+        return '<td>' + (r[c] || '') + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+  }
+  tbody.innerHTML = rows(data);
+  const ths = document.getElementById(id).querySelectorAll('th[data-sort]');
+  let ss = { key: 'rank', asc: true };
+  ths.forEach(th => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (ss.key === key) ss.asc = !ss.asc; else { ss.key = key; ss.asc = true; }
+      ths.forEach(t => t.classList.remove('sort-asc','sort-desc'));
+      th.classList.add(ss.asc ? 'sort-asc' : 'sort-desc');
+      const sorted = [...data].sort((a,b) => {
+        const va = a[key], vb = b[key];
+        return typeof va === 'number' ? (ss.asc ? va-vb : vb-va) : (ss.asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va)));
+      });
+      tbody.innerHTML = rows(sorted);
+    });
+  });
+}
+renderTable('dirTable', D.topDirs || D.flattened?.slice(0,20), ['rank','path','type_label','size','pct','action_hint']);
+renderTable('fileTable', D.large_files?.slice(0,20), ['rank','path','size','cat']);
+
+// ===== AI =====
+function renderAI(id, items) {
+  const el = document.getElementById(id);
+  if (!items?.length) { el.parentElement.style.display = 'none'; const pg = el.closest('.grid-3'); if (pg) pg.style.display = 'none'; return; }
+    el.innerHTML = items.map(i => `
+    <div class="ai-item">
+      <span class="name">${i.name}</span>
+      <span class="size">${(i.size_gb || i.potential_gb || 0).toFixed(1)} GB</span>
+      <span class="cmd">${i.cmd || i.description || i.desc || ''}</span>
+    </div>
+  `).join('');
+}
+renderAI('aiSafe', D.recommendations?.safe);
+renderAI('aiRecommended', D.recommendations?.recommended);
+renderAI('aiDeep', D.recommendations?.deep);
+
+// ===== TREE =====
+function buildTree(nodes, parent) {
+  if (!nodes?.length) return;
+  nodes.forEach(n => {
+    const kids = n.children || n.kids || [];
+    const row = document.createElement('div'); row.className = 'tree-row';
+    if (kids.length) {
+      const t = document.createElement('span'); t.className = 'tree-toggle'; t.textContent = '▶';
+      t.addEventListener('click', () => { t.classList.toggle('open'); row.nextElementSibling?.classList.toggle('open'); });
+      row.appendChild(t);
+    } else { const s = document.createElement('span'); s.className = 'tree-spacer'; row.appendChild(s); }
+    const ic = document.createElement('span'); ic.className = 'tree-icon'; ic.textContent = kids.length ? '📁' : '📄'; row.appendChild(ic);
+    const lb = document.createElement('span'); lb.className = 'tree-label'; lb.textContent = n.path || n.name || n.p; row.appendChild(lb);
+    const bw = document.createElement('div'); bw.className = 'tree-bar-wrap';
+    const bar = document.createElement('div'); bar.className = 'tree-bar';
+    const fill = document.createElement('div'); fill.className = 'fill';
+    fill.style.width = Math.min((n.pct || n.pc || 0) * 2.5, 100) + '%';
+    fill.style.background = '#4f56d9'; bar.appendChild(fill); bw.appendChild(bar); row.appendChild(bw);
+    const sz = document.createElement('span'); sz.className = 'tree-size'; sz.textContent = (n.size_gb || n.s || 0).toFixed(1) + ' GB'; row.appendChild(sz);
+    const pc = document.createElement('span'); pc.className = 'tree-pct'; pc.textContent = (n.pct || n.pc || 0) + '%'; row.appendChild(pc);
+      parent.appendChild(row);
+    if (kids.length) {
+      const wr = document.createElement('div'); wr.className = 'tree-children';
+      parent.appendChild(wr); buildTree(kids, wr);
+    }
+  });
+}
+buildTree(D.tree || D.tree_data, document.getElementById('treeRoot'));
+</script>
+</body>
+</html>
