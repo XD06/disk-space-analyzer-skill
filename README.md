@@ -24,15 +24,22 @@
 
 ## 核心特性
 
-### 高性能扫描引擎
+### 完整对账承诺
+
+扫描器的第一职责是回答"已用容量到底由什么构成"：**各项分类之和 + 无法访问目录 + NTFS 开销 = 实际已用容量**（误差 < 0.5 GB）。全深度扫描、不限制层数、无权限目录逐个列出 —— 绝不出现"不可访问系统区域"这种模糊大桶。（历史教训：旧版 MaxDepth=4 截断曾把 96 GB 用户数据误报为系统占用。）
+
+### 高性能扫描引擎（Python，v2）
 
 | 特性 | 说明 |
 |------|------|
-| .NET API 加速 | 使用 `System.IO.Directory` 替代 `Get-ChildItem`，速度提升 10x+ |
-| PowerShell 7 并行 | 自动检测 PS7+，4 路并行扫描顶级目录 |
-| PS 5.1 兼容 | 自动回退到 `GetFileSystemEntries` 顺序模式，覆盖绝大多数 Windows 用户 |
-| 定向缓存深扫 | 对 18 种已知缓存位置（浏览器、包管理器、Temp 等）做 MaxDepth 8 深扫 |
-| 不可访问跳过 | 遇到权限不足的目录自动跳过，不中断扫描 |
+| 全深度扫描 | 不限层数，百万级文件的整盘扫描约 20~60 秒 |
+| `os.scandir` 多线程 | 目录枚举缓存大小，不逐文件开句柄；8~16 线程 |
+| 互斥完备分类 | 每字节恰好归一类（AppData\Local/Roaming、系统、休眠文件…），对账闭合 |
+| 无法访问目录显式化 | 逐个记录；管理员权限下自动测卷影副本（系统还原点） |
+| junction/符号链接跳过 | 防止重复计数 |
+| 进度输出 | 每 2 秒一行 `[进度]`；结束打印 `=== SCAN COMPLETE ===` 便于轮询 |
+| UTF-8 全链路 | 脚本内置 reconfigure，PowerShell/Git Bash 管道不乱码 |
+| "其中"交叉透视 | WSL 虚拟磁盘 / node_modules / 聊天文件 / AI 模型等跨目录汇总 |
 
 ### 四级管理分类
 
@@ -118,50 +125,56 @@
 ### 前置条件
 
 - Windows 10/11
-- PowerShell 5.1+（推荐 PowerShell 7+）
-- Python 3.10+
+- Python 3.10+（仅标准库，无需安装第三方包）
 
 ### 全盘管理工作流
 
-```powershell
+```bash
 cd "path\to\Disk Space Analyzer"
 
-# Step 1: 扫描所有固定磁盘
-powershell -ExecutionPolicy Bypass -File .\scripts\scan_all_drives.ps1 -OutDir .\scan_output -MaxDepth 4
+# Step 1: 扫描所有固定磁盘（全深度，约每盘 0.5~1 分钟）
+python scripts/scan.py --all --out-dir .\scan_output
 
-# Step 2: 生成管理计划（包含清理+迁移+归档建议）
-python scripts\plan_cleanup.py .\scan_output\all_drives_scan.json --output .\scan_output\cleanup_plan.json
+# Step 2: 注入建议（每份 <盘>_drive/scan_data.json）
+python scripts/inject_recommendations.py .\scan_output\C_drive\scan_data.json
 
-# Step 3: 生成多盘对比报告
-python scripts\build_multi_report.py .\scan_output\all_drives_scan.json --output .\scan_output\multi_report.html
+# Step 3: 生成管理计划（包含清理+迁移+归档建议）
+python scripts/plan_cleanup.py .\scan_output\all_drives_scan.json --output .\scan_output\cleanup_plan.json
 
-# Step 4: 预览安全清理（不实际删除）
-python scripts\execute_cleanup.py .\scan_output\cleanup_plan.json --bucket safe --dry-run
+# Step 4: 一键人类可读结论（完整对账表，直接转述给用户）
+python scripts/summarize.py .\scan_output\C_drive\scan_data.json
 
-# Step 5: 执行安全清理
-python scripts\execute_cleanup.py .\scan_output\cleanup_plan.json --bucket safe
+# Step 5: 生成多盘对比报告
+python scripts/build_multi_report.py .\scan_output\all_drives_scan.json --output .\scan_output\multi_report.html
 
-# Step 6: 预览文件迁移（不实际移动）
-python scripts\execute_migration.py .\scan_output\cleanup_plan.json --bucket recommended --target-drive D --dry-run
+# Step 6: 预览安全清理（每个路径标 [OK]/[SKIP+原因]，不实际删除）
+python scripts/execute_cleanup.py .\scan_output\cleanup_plan.json --bucket safe --dry-run
 
-# Step 7: 执行文件迁移
-python scripts\execute_migration.py .\scan_output\cleanup_plan.json --bucket recommended --target-drive D
+# Step 7: 执行安全清理（输出"预计 vs 实际释放"对比）
+python scripts/execute_cleanup.py .\scan_output\cleanup_plan.json --bucket safe
 
-# Step 8: 归档旧项目/大文件
-python scripts\execute_migration.py .\scan_output\cleanup_plan.json --bucket archive --target-drive D --mode archive
+# Step 8: 预览/执行文件迁移
+python scripts/execute_migration.py .\scan_output\cleanup_plan.json --bucket recommended --target-drive D --dry-run
+python scripts/execute_migration.py .\scan_output\cleanup_plan.json --bucket recommended --target-drive D
+
+# Step 9: 归档旧项目/大文件
+python scripts/execute_migration.py .\scan_output\cleanup_plan.json --bucket archive --target-drive D --mode archive
 ```
 
 ### 单盘工作流
 
-```powershell
-# 扫描单个驱动器
-powershell -ExecutionPolicy Bypass -File .\scripts\scan_disk.ps1 -Drive C -OutDir .\scan_output\C_drive -MaxDepth 4
+```bash
+# 扫描单个驱动器（全深度 + 完整对账）
+python scripts/scan.py --drive C --out-dir .\scan_output\C_drive
 
 # 注入管理建议
-python scripts\inject_recommendations.py .\scan_output\C_drive\scan_data.json
+python scripts/inject_recommendations.py .\scan_output\C_drive\scan_data.json
 
-# 生成 HTML 报告
-python scripts\build_report.py .\scan_output\C_drive\scan_data.json --output .\scan_output\C_drive\report.html
+# 生成 HTML 报告（图表库已内联，双击即可打开）
+python scripts/build_report.py .\scan_output\C_drive\scan_data.json --output .\scan_output\C_drive\report.html
+
+# 一键结论
+python scripts/summarize.py .\scan_output\C_drive\scan_data.json
 ```
 
 ### 手动迁移单个目录
@@ -184,20 +197,25 @@ Disk Space Analyzer/
 ├── SKILL.md                          # Agent Skill 定义文件（工作流 + 输出契约）
 ├── README.md                         # 本文件
 ├── scripts/
-│   ├── scan_disk.ps1                 # 单盘扫描器（.NET API + PS7并行 + PS5.1兼容）
-│   ├── scan_all_drives.ps1           # 全盘扫描器（调用 scan_disk.ps1 + 注入建议）
+│   ├── scan.py                       # 主扫描器（全深度、多线程、完整对账）
+│   ├── summarize.py                  # 一键人类可读结论（完整构成表 + 透视）
+│   ├── scan_disk.ps1                 # [已弃用] 旧 PS 扫描器（深度截断，勿用）
+│   ├── scan_all_drives.ps1           # [已弃用] 旧 PS 全盘扫描器（勿用）
 │   ├── inject_recommendations.py     # 数据驱动建议注入（清理/迁移/归档/系统 四类）
 │   ├── plan_cleanup.py               # 管理计划生成器（四级桶 + 决策问题 + 动作去重）
-│   ├── execute_cleanup.py            # 安全清理执行器（白名单 + 日志 + dry-run）
+│   ├── execute_cleanup.py            # 安全清理执行器（白名单 + 预览 + 诚实汇报）
 │   ├── execute_migration.py          # 文件迁移/归档执行器（移动/压缩/符号链接）
-│   ├── build_report.py               # 单盘 HTML 报告生成器
+│   ├── build_report.py               # 单盘 HTML 报告生成器（图表库内联）
 │   ├── build_multi_report.py         # 多盘对比 HTML 报告生成器（含迁移决策矩阵）
-│   ├── report_template.html          # 单盘报告 HTML 模板
-│   └── report_template_demo.html     # 演示模板
+│   ├── report_template.html          # 单盘报告 HTML 模板（对账瀑布 + 下钻树）
+│   ├── server.py                     # 交互式 Web 服务（报告 + 三级删除面板）
+│   └── session_log.py                # 会话日志（跨脚本累积）
+├── assets/                           # Chart.js 等静态资源（构建报告时内联）
 ├── references/
 │   ├── windows-space-rules.md        # Windows 空间规则库（风险等级 + 识别模式）
+│   ├── windows-data-layout.md        # Windows 数据布局与分级参考
 │   ├── decision-interview.md         # 决策访谈流程（用户问题模板）
-│   └── cleanup-guide.md             # 清理操作安全参考
+│   └── cleanup-guide.md              # 清理操作安全参考
 └── docs/
     └── spark/
         └── 2026-06-28-disk-analyzer-design.md  # 设计文档
@@ -207,21 +225,29 @@ Disk Space Analyzer/
 
 ### `scan_data.json`
 
-单盘扫描结果，包含树结构、扁平化列表、大文件、分类和四类建议。
+单盘扫描结果：对账数据 + 互斥分类 + 可下钻树 + 大文件/目录 + 四类建议。
 
 ```json
 {
-  "meta": { "drive": "C", "duration_sec": 95, "total_dirs": 603, "ps_version": "5.1" },
-  "drive_info": { "total_gb": 199.17, "used_gb": 132.3, "free_gb": 66.8, "pct_used": 66.4 },
-  "tree": [{ "path": "C:\\Windows", "size_gb": 16.9, "children": [...] }],
-  "large_files": [{ "path": "C:\\pagefile.sys", "size_gb": 16.0, "category": "system" }],
-  "categories": [{ "name": "System Hidden", "size_gb": 21.5, "pct": 16.3 }],
-  "recommendations": {
-    "safe": [...],
-    "recommended": [...],
-    "archive": [...],
-    "deep": [...]
-  }
+  "meta": { "drive": "C", "duration_sec": 22.5, "total_dirs": 166362,
+             "total_files": 1138725, "scanner": "python-scandir-v2",
+             "admin": false, "denied_count": 138 },
+  "drive_info": { "total_gb": 199.17, "used_gb": 153.44, "free_gb": 45.73, "pct_used": 77.0 },
+  "reconciliation": {
+    "used_bytes": 164803581952, "scanned_bytes": 158785000000,
+    "unaccounted_gb": 5.59, "denied_count": 138, "sum_check": "ok",
+    "rows": [
+      { "label": "用户 AppData\\Local", "size_gb": 51.7, "pct": 33.7, "kind": "category" },
+      { "label": "无法访问目录 + NTFS 开销", "size_gb": 5.6, "kind": "residual" }
+    ]
+  },
+  "categories": [{ "name": "user_local", "display": "用户 AppData\\Local", "size_gb": 51.7 }],
+  "tree": [{ "path": "C:\\Users", "size_gb": 97.67, "children": [] }],
+  "largest_dirs": [{ "path": "C:\\Users\\dsk\\AppData\\Local", "size_gb": 51.68, "depth": 4 }],
+  "large_files": [{ "path": "C:\\...\\ext4.vhdx", "size_gb": 12.5, "category": "wsl" }],
+  "notable": [{ "name": "WSL 虚拟磁盘目录", "size_gb": 13.3, "count": 5 }],
+  "denied_dirs": ["C:\\System Volume Information"],
+  "recommendations": { "safe": [], "recommended": [], "archive": [], "deep": [] }
 }
 ```
 
@@ -250,9 +276,11 @@ Disk Space Analyzer/
 }
 ```
 
-### `cleanup_log.json`
+### `cleanup_<时间戳>.json`
 
-清理执行日志，记录每个操作的前后空间、删除项数、错误。
+清理执行日志，带时间戳写入；dry-run 写独立的 `cleanup_dryrun_<时间戳>.json`，
+绝不覆盖真实执行记录；另有 `cleanup_log_latest.json` 指向最新真实执行。
+记录每个操作的预计/实际释放、前后空间、被占用跳过数、错误。
 
 ### `migration_log.json`
 
@@ -289,13 +317,17 @@ Disk Space Analyzer/
 
 ## 技术亮点
 
-- **PS 5.1 / PS 7 双模式**：自动检测 PowerShell 版本，PS7 用 `EnumerationOptions` + 并行，PS5.1 回退到 `GetFileSystemEntries` + 顺序
-- **缓存深扫去重**：主扫描和定向深扫结果合并时，同路径用更深的覆盖浅的，避免树结构重复
+- **完整对账**：互斥完备的分类体系（每字节恰好一类）+ 无权限目录显式记录 + 残差单列，报告首页即对账瀑布表
+- **`os.scandir` 线程池扫描**：目录枚举自带文件大小缓存（不逐文件开句柄），百万文件整盘 20~60 秒
+- **树剪枝而非截断**：树上只保留 ≥10MB 的节点，但节点大小是全深度子树总量 —— 展示可控且数字准确
+- **"其中"交叉透视**：WSL/node_modules/聊天文件/AI 模型等跨目录决策要点，不破坏对账分区
+- **执行前预览**：白名单外的路径提前标 [SKIP+原因]，无静默跳过
+- **诚实汇报**：预计 vs 实际释放对比、被占用文件计数、关闭应用提示
+- **日志防覆盖**：时间戳命名 + dry-run 独立前缀 + 稳定指针文件
 - **建议去重算法**：`_deduplicate_nodes` 同时处理同路径去重和父子嵌套消解
-- **多路径回退**：`plan_cleanup.py` 用三种策略解析 `scan_json` 相对路径
 - **迁移策略分类**：自动识别"直接移动 / 归档压缩 / 应用内操作"三种迁移场景
 - **符号链接兼容**：迁移后可选创建符号链接，保持应用路径兼容性
-- **Windows 控制台兼容**：所有脚本输出使用 ASCII，避免 GBK 编码崩溃
+- **全链路 UTF-8**：脚本内置 reconfigure + UTF-8 无 BOM JSON + 静态报告内联图表库（双击可开）
 
 ## 迁移与归档能力详解
 

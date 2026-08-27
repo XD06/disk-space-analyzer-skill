@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>磁盘分析报告 · {{DRIVE_LETTER}}:</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.2/dist/chartjs-chart-treemap.min.js"></script>
+<script src="/chart.umd.min.js"></script>
+<script src="/treemap.js"></script>
 <style>
 .fallback-treemap{display:flex;flex-wrap:wrap;gap:8px;padding:4px;min-height:200px}
 .fallback-treemap .ft-item{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;font-weight:600;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,0.3);width:130px;height:100px;font-size:0.78rem;flex:0 0 auto}
@@ -46,7 +46,9 @@
   .container { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
   @media (max-width: 768px) { .container { padding: 0 16px; } }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid-2 > * { min-width: 0; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .grid-3 > * { min-width: 0; }
   @media (max-width: 900px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
 
   .header { padding: 48px 0 0; margin-bottom: 24px; }
@@ -160,6 +162,50 @@
   .tree-bar .fill { height: 100%; border-radius: 100px; }
   .tree-children { padding-left: 24px; display: none; }
   .tree-children.open { display: block; }
+
+  /* ── interactive deletion (server.py) ── */
+  .interactive-section { display: none; margin-bottom: 48px; }
+  .tier-card { border-radius: var(--radius); margin-bottom: 20px; border: 1px solid var(--border); overflow: hidden; box-shadow: var(--shadow); }
+  .tier-card .tier-header { padding: 14px 20px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border-light); }
+  .tier-card .tier-body { padding: 6px 0; }
+  .tier-card.green .tier-header { background: #ecfdf5; color: #047857; border-left: 4px solid var(--green); }
+  .tier-card.yellow .tier-header { background: #fffbeb; color: #b45309; border-left: 4px solid var(--yellow); }
+  .tier-card.red .tier-header { background: #fef2f2; color: #b91c1c; border-left: 4px solid var(--red); }
+  .tier-item { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border-light); font-size: 0.85rem; }
+  .tier-item:last-child { border-bottom: none; }
+  .tier-item .ti-name { flex: 1; font-weight: 600; }
+  .tier-item .ti-size { font-weight: 700; color: var(--text); white-space: nowrap; min-width: 80px; text-align: right; }
+  .tier-item .ti-why { font-size: 0.75rem; color: var(--text-tertiary); max-width: 260px; }
+  .btn-group { display: flex; gap: 6px; flex-shrink: 0; }
+  .btn { padding: 5px 12px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; border: none; cursor: pointer; transition: all .15s; white-space: nowrap; }
+  .btn:active { transform: scale(.96); }
+  .btn-trash { background: #fef3c7; color: #92400e; }
+  .btn-trash:hover { background: #fde68a; }
+  .btn-rm { background: #fee2e2; color: #991b1b; }
+  .btn-rm:hover { background: #fecaca; }
+  .btn-open { background: var(--bg-inset); color: var(--text-secondary); }
+  .btn-open:hover { background: var(--border); }
+  .btn[disabled] { opacity: .4; cursor: not-allowed; }
+  .ti-done { text-decoration: line-through; color: var(--text-tertiary) !important; }
+  .ti-status { font-size: 0.7rem; color: var(--green); margin-left: 8px; }
+  .tier-stats-row { display: flex; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+  .tier-stat-pill { padding: 6px 14px; border-radius: 100px; font-size: 0.82rem; font-weight: 600; }
+  .tier-stat-pill.green { background: #ecfdf5; color: #047857; }
+  .tier-stat-pill.yellow { background: #fffbeb; color: #b45309; }
+  .tier-stat-pill.red { background: #fef2f2; color: #b91c1c; }
+
+  /* 对账瀑布卡片 */
+  .recon-row{display:flex;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid #f1f3f7;font-size:0.88rem}
+  .recon-row.residual{color:#64748b;background:#f8fafc;border-radius:8px;padding:8px 10px;border-bottom:none;margin-top:8px}
+  .recon-label{flex:0 0 300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .recon-bar-wrap{flex:1;height:10px;background:#f1f3f7;border-radius:5px;overflow:hidden;min-width:60px}
+  .recon-bar{height:100%;border-radius:5px}
+  .recon-size{flex:0 0 110px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+  .recon-pct{flex:0 0 52px;text-align:right;color:var(--text-tertiary);font-size:0.78rem}
+  .recon-note{color:var(--text-tertiary);font-size:0.74rem;padding:0 0 6px 312px;margin-top:-4px}
+  .recon-total{display:flex;justify-content:space-between;font-weight:700;padding:12px 0 2px;font-size:0.95rem;border-top:2px solid #e5e8ee;margin-top:6px}
+  .notable-row{display:flex;gap:10px;align-items:baseline;padding:5px 0;font-size:0.83rem;color:var(--text-secondary);flex-wrap:wrap}
+  .notable-row b{color:var(--text-primary)}
 </style>
 </head>
 <body>
@@ -197,6 +243,14 @@
         <div class="progress-bar" id="progressBar"></div>
         <div class="legend-row" id="legendRow"></div>
       </div>
+    </div>
+  </div>
+
+  <div class="card" id="reconCard" style="margin-bottom:24px">
+    <div class="card-header"><h2>已用容量完整构成 · 对账</h2><span class="badge">各项之和 = 实际已用</span></div>
+    <div class="card-body">
+      <div id="reconRows"></div>
+      <div id="reconNotable" style="margin-top:14px"></div>
     </div>
   </div>
 
@@ -293,6 +347,19 @@
     <div class="card-body tree-wrap" id="treeRoot"></div>
   </div>
 
+  <!-- interactive deletion section (shown when served by server.py) -->
+  <div class="interactive-section" id="interactiveSection">
+    <h2 style="font-size:1.1rem;font-weight:700;margin-bottom:16px;display:flex;align-items:center;gap:10px">
+      交互式清理
+      <span style="font-size:0.72rem;color:var(--text-tertiary);font-weight:400">点按钮即送回收站，可逆</span>
+    </h2>
+    <div class="tier-stats-row" id="tierStatsRow"></div>
+    <div id="tierCards"></div>
+    <div style="font-size:0.75rem;color:var(--text-tertiary);margin-top:8px">
+      绿灯=可直接删除(不可逆) · 橙灯=移回收站(可逆) · 灰灯=在资源管理器中打开(安全)
+    </div>
+  </div>
+
 </div>
 
 <script>
@@ -312,6 +379,37 @@ document.getElementById('usedGb').textContent = di.used_gb?.toFixed(1) || 0;
 document.getElementById('freeGb').textContent = di.free_gb?.toFixed(1) || 0;
 document.getElementById('usedPct').textContent = di.pct_used?.toFixed(1) || 0;
 document.getElementById('freePct').textContent = (100 - (di.pct_used || 0)).toFixed(1);
+
+// ===== 对账瀑布：已用容量的完整构成 =====
+(function renderReconciliation() {
+  const card = document.getElementById('reconCard');
+  const rec = D.reconciliation;
+  if (!rec || !rec.rows?.length) { card.style.display = 'none'; return; }
+  const palette = ['#4f56d9','#3b82f6','#0891b2','#f59e0b','#10b981','#7c3aed','#ef4444','#0ea5e9'];
+  let html = '';
+  rec.rows.forEach((r, i) => {
+    const color = r.kind === 'residual' ? '#94a3b8' : palette[i % palette.length];
+    html += `<div class="recon-row${r.kind === 'residual' ? ' residual' : ''}">`
+      + `<span class="recon-label" title="${r.label}">${r.label}</span>`
+      + `<div class="recon-bar-wrap"><div class="recon-bar" style="width:${Math.min(r.pct || 0, 100)}%;background:${color}"></div></div>`
+      + `<span class="recon-size">${Number(r.size_gb || 0).toFixed(1)} GB</span>`
+      + `<span class="recon-pct">${r.pct || 0}%</span></div>`;
+    if (r.note) html += `<div class="recon-note">${r.note}</div>`;
+  });
+  const used = Number(di.used_gb || 0);
+  const sum = rec.rows.reduce((a, r) => a + Number(r.size_gb || 0), 0);
+  const ok = Math.abs(sum - used) < 0.5;
+  html += `<div class="recon-total"><span>合计（应等于实际已用 ${used.toFixed(1)} GB）</span>`
+    + `<span style="color:${ok ? 'var(--green)' : 'var(--yellow)'}">${sum.toFixed(1)} GB ${ok ? '✓ 对账一致' : '⚠ 偏差 ' + (sum - used).toFixed(1) + ' GB'}</span></div>`;
+  document.getElementById('reconRows').innerHTML = html;
+  if (D.notable?.length) {
+    document.getElementById('reconNotable').innerHTML =
+      '<div style="font-weight:600;margin-bottom:4px;font-size:0.85rem">其中（跨目录透视，帮助定位决策点）</div>'
+      + D.notable.slice(0, 8).map(n =>
+          `<div class="notable-row"><b>${n.name}</b><span>${Number(n.size_gb || 0).toFixed(1)} GB</span>`
+          + `<span>· ${n.count} 处</span><span style="color:var(--text-tertiary)">${n.note || ''}</span></div>`).join('');
+  }
+})();
 
 // action summary
 const action = D.action_summary || {};
@@ -432,8 +530,8 @@ try {
     if (typeof Chart.controllers !== 'undefined' && Chart.controllers.treemap) {
       new Chart(tmEl, {
         type: 'treemap',
-        data: { datasets: [{ tree: D.treemap, key: 'size', groups: ['name'], labels: { display: true, color: '#fff', font: { size: 12, weight: '600' } }, captions: { display: true, color: 'rgba(255,255,255,0.7)', font: { size: 10 } }, spacing: 3, borderRadius: 6 }] },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(ctx) { var v = ctx.parsed || 0; return (ctx.label || '') + ': ' + v.toFixed(1) + ' GB'; } } } } }
+        data: { datasets: [{ tree: D.treemap, key: 'size', groups: ['name'],         backgroundColor: function(ctx) { if (!ctx) return '#6b7280'; var d = ctx.raw || ctx.dataset?.data?.[ctx.dataIndex]; if (!d) return '#6b7280'; var c = d._data && d._data.children && d._data.children[0] && d._data.children[0].color; return c || '#6b7280'; }, labels: { display: true, color: '#fff', font: { size: 12, weight: '600' } }, captions: { display: true, color: 'rgba(255,255,255,0.7)', font: { size: 10 } }, spacing: 3, borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(ctx) { var v = ctx.parsed && ctx.parsed.v; if (typeof v !== 'number') v = (ctx.raw && ctx.raw.v) || 0; return (ctx.label || '') + ': ' + Number(v).toFixed(1) + ' GB'; } } } } }
       });
     } else {
       // fallback: render category blocks
@@ -542,6 +640,188 @@ function buildTree(nodes, parent) {
   });
 }
 buildTree(D.tree || D.tree_data, document.getElementById('treeRoot'));
+
+// ── interactive deletion (server.py) ──
+const DELETE_CFG = (typeof __DELETE_CONFIG__ !== 'undefined' && __DELETE_CONFIG__) || null;
+const REPORT_DATA = (typeof __REPORT_DATA__ !== 'undefined' && __REPORT_DATA__) || null;
+
+if (DELETE_CFG && REPORT_DATA) {
+  const sec = document.getElementById('interactiveSection');
+  sec.style.display = 'block';
+
+  // Three-tier colors
+  const TIER = { green: { label: '可清理', icon: '🟢', cls: 'green' },
+                  yellow: { label: '需判断', icon: '🟡', cls: 'yellow' },
+                  red:    { label: '谨慎处理', icon: '🔴', cls: 'red' } };
+
+  // Stats pills
+  const stats = REPORT_DATA.summary?.tier_stats || {};
+  const statsRow = document.getElementById('tierStatsRow');
+  for (const [tier, val] of Object.entries(stats)) {
+    const t = TIER[tier];
+    if (t && val) {
+      const pill = document.createElement('span');
+      pill.className = 'tier-stat-pill ' + t.cls;
+      pill.textContent = t.icon + ' ' + t.label + ' ' + val.replace('约 ', '');
+      statsRow.appendChild(pill);
+    }
+  }
+
+  // Render each tier
+  const cardsEl = document.getElementById('tierCards');
+  for (const [tier, items] of Object.entries({green: REPORT_DATA.green, yellow: REPORT_DATA.yellow, red: REPORT_DATA.red})) {
+    if (!items?.length) continue;
+    const t = TIER[tier] || { label: tier, icon: '●', cls: 'yellow' };
+    const card = document.createElement('div');
+    card.className = 'tier-card ' + t.cls;
+    card.innerHTML = '<div class="tier-header">' + t.icon + ' ' + t.label + ' <span style="font-weight:400;font-size:0.8rem;color:var(--text-tertiary)">' + items.length + ' 项</span></div><div class="tier-body"></div>';
+    const body = card.querySelector('.tier-body');
+
+    items.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'tier-item';
+      row.dataset.name = item.name;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'ti-name';
+      nameEl.textContent = item.name;
+      row.appendChild(nameEl);
+
+      if (item.size_estimate || item.size) {
+        const sz = document.createElement('span');
+        sz.className = 'ti-size';
+        sz.textContent = item.size_estimate || item.size;
+        row.appendChild(sz);
+      }
+
+      if (item.why_manual || item.content_profile) {
+        const why = document.createElement('span');
+        why.className = 'ti-why';
+        why.textContent = (item.why_manual || item.content_profile || '').slice(0, 80);
+        row.appendChild(why);
+      }
+
+      // Buttons
+      const btns = document.createElement('div');
+      btns.className = 'btn-group';
+
+      const paths = item.trash_paths || item.app_paths || (item.path ? [item.path] : []);
+
+      if (tier === 'green' && (paths.length || item.is_cmd)) {
+        if (item.is_cmd) {
+          const cmdBtn = document.createElement('button');
+          cmdBtn.className = 'btn btn-rm';
+          cmdBtn.textContent = '执行命令';
+          cmdBtn.onclick = () => doCmd(item.cmd || 'Clear-RecycleBin -Force', cmdBtn, row);
+          btns.appendChild(cmdBtn);
+        } else {
+          const trashBtn = document.createElement('button');
+          trashBtn.className = 'btn btn-trash';
+          trashBtn.textContent = '移回收站';
+          trashBtn.onclick = () => doDelete(paths, 'trash', trashBtn, row);
+          btns.appendChild(trashBtn);
+
+          const rmBtn = document.createElement('button');
+          rmBtn.className = 'btn btn-rm';
+          rmBtn.textContent = '直接删除';
+          rmBtn.onclick = () => doDelete(paths, 'rm', rmBtn, row);
+          btns.appendChild(rmBtn);
+        }
+      }
+
+      if (tier === 'yellow' && item.path) {
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn btn-open';
+        openBtn.textContent = '打开位置';
+        openBtn.onclick = () => doDelete([item.path], 'open', openBtn, row);
+        btns.appendChild(openBtn);
+
+        if (item.trash_paths?.length) {
+          const trashBtn = document.createElement('button');
+          trashBtn.className = 'btn btn-trash';
+          trashBtn.textContent = '移回收站';
+          trashBtn.onclick = () => doDelete(item.trash_paths, 'trash', trashBtn, row);
+          btns.appendChild(trashBtn);
+        }
+      }
+
+      if (tier === 'red' && item.app_paths?.length) {
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn btn-open';
+        openBtn.textContent = '打开位置(卸载)';
+        openBtn.onclick = () => doDelete(item.app_paths, 'open', openBtn, row);
+        btns.appendChild(openBtn);
+      }
+
+      if (btns.children.length) row.appendChild(btns);
+      body.appendChild(row);
+    });
+
+    cardsEl.appendChild(card);
+  }
+
+  // Run a PowerShell command
+  async function doCmd(cmdText, btn, row) {
+    if (!confirm('确认执行命令: ' + cmdText + ' ?')) return;
+    btn.disabled = true;
+    btn.textContent = '执行中...';
+    try {
+      const r = await fetch('http://' + location.host + '/' + DELETE_CFG.endpoint, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: DELETE_CFG.token, mode: 'cmd', cmd: cmdText})
+      });
+      const res = await r.json();
+      if (res.ok) {
+        btn.textContent = '✓ ' + (res.info || '完成');
+        btn.style.background = '#d1fae5';
+        btn.style.color = '#047857';
+        const st = document.createElement('span');
+        st.className = 'ti-status';
+        st.textContent = '✓ ' + (res.info || '已执行');
+        row.querySelector('.ti-name')?.classList.add('ti-done');
+        row.appendChild(st);
+      } else {
+        btn.textContent = '✗ ' + (res.error || '失败');
+        btn.disabled = false;
+      }
+    } catch(e) {
+      btn.textContent = '✗ 请求失败';
+      btn.disabled = false;
+    }
+  }
+
+  // Deletion handler
+  async function doDelete(paths, mode, btn, row) {
+    if (mode !== 'open' && !confirm('确认将此项' + (mode === 'rm' ? '直接删除（不可逆）' : mode === 'trash' ? '移到回收站（可恢复）' : '') + '？')) return;
+    btn.disabled = true;
+    btn.textContent = '处理中...';
+    try {
+      const r = await fetch('http://' + location.host + '/' + DELETE_CFG.endpoint, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: DELETE_CFG.token, mode: mode, paths: paths})
+      });
+      const res = await r.json();
+      if (res.ok) {
+        btn.textContent = '✓ ' + (res.info || '完成');
+        btn.style.background = '#d1fae5';
+        btn.style.color = '#047857';
+        const statusEl = document.createElement('span');
+        statusEl.className = 'ti-status';
+        statusEl.textContent = '✓ ' + (res.info || (mode === 'rm' ? '已删除' : mode === 'trash' ? '已移至回收站' : '已打开'));
+        row.querySelector('.ti-name')?.classList.add('ti-done');
+        row.appendChild(statusEl);
+      } else {
+        btn.textContent = '✗ ' + (res.error || '失败');
+        btn.disabled = false;
+      }
+    } catch(e) {
+      btn.textContent = '✗ 请求失败';
+      btn.disabled = false;
+    }
+  }
+}
 </script>
 </body>
 </html>

@@ -32,11 +32,24 @@ def build_report_data(raw: dict) -> dict:
     large_files = raw.get("large_files") or []
     reco = raw.get("recommendations") or raw.get("recommendation_slots") or {}
 
+    top_dirs = _build_top_dirs(flattened, tree, 20)
+    if raw.get("largest_dirs"):
+        # 新扫描器提供任意深度最大目录，优先使用
+        top_dirs = []
+        for d in raw["largest_dirs"][:20]:
+            d = dict(d)
+            d["rank"] = len(top_dirs) + 1
+            d["short_name"] = _short_name(d.get("path", ""))
+            d["type_label"], d["action_hint"], d["risk"] = _classify_path(d.get("path", ""))
+            top_dirs.append(d)
+
     return {
         "meta": raw.get("meta", {}),
         "drive_info": di,
+        "reconciliation": raw.get("reconciliation"),
+        "notable": raw.get("notable"),
         "categories": categories,
-        "topDirs": _build_top_dirs(flattened, tree, 20),
+        "topDirs": top_dirs,
         "flattened": flattened[:30],
         "large_files": large_files[:20],
         "treemap": _build_treemap(categories),
@@ -174,7 +187,11 @@ def _load_cleanup_summary(raw: dict) -> dict | None:
     candidates = []
     if scan_path:
         base = Path(scan_path).resolve().parent
-        candidates.extend([base / "safe_cleanup_log.json", base / "browser_cache_cleanup_log.json"])
+        candidates.extend([
+            base / "cleanup_log_latest.json",       # 新执行器写的最新真实执行
+            base / "safe_cleanup_log.json",         # 旧格式
+            base / "browser_cache_cleanup_log.json",
+        ])
     for cand in candidates:
         if cand.exists():
             try:
@@ -243,8 +260,13 @@ def _auto_categories(tree, drive_info):
     ]
 
 
-def inject(template_path: Path, data: dict, drive_letter: str, scan_time: str) -> str:
-    """将数据注入 HTML 模板，返回完整 HTML。"""
+def inject(template_path: Path, data: dict, drive_letter: str, scan_time: str,
+           inline_assets: bool = True) -> str:
+    """将数据注入 HTML 模板，返回完整 HTML。
+
+    inline_assets=True 时把 Chart.js 和 treemap 插件直接内联进 HTML，
+    这样生成的静态 report.html 双击即可打开（不依赖 server.py 的资源路由）。
+    """
     html = template_path.read_text(encoding="utf-8")
     replacements = {
         "{{DATA_JSON}}": json.dumps(data, ensure_ascii=False, default=str),
@@ -253,6 +275,17 @@ def inject(template_path: Path, data: dict, drive_letter: str, scan_time: str) -
     }
     for placeholder, value in replacements.items():
         html = html.replace(placeholder, value)
+
+    if inline_assets:
+        assets_dir = SCRIPT_DIR.parent / "assets"
+        for src_tag, asset_name in (
+            ('<script src="/chart.umd.min.js"></script>', "chart.umd.min.js"),
+            ('<script src="/treemap.js"></script>', "chartjs-chart-treemap.min.js"),
+        ):
+            asset_path = assets_dir / asset_name
+            if src_tag in html and asset_path.exists():
+                content = asset_path.read_text(encoding="utf-8")
+                html = html.replace(src_tag, f"<script>{content}</script>")
     return html
 
 

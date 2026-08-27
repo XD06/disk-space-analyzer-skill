@@ -20,22 +20,33 @@ D:"; the agent should handle scanning, classification, safe command selection,
 cleanup execution, file migration, archive operations, logging, and
 verification.
 
+## 核心承诺：完整对账
+
+扫描器的第一职责是回答"已用容量到底由什么构成"。每一份扫描结果都必须满足：
+
+- **各项分类之和 + 无法访问目录 + NTFS 开销 = 实际已用容量**（误差 < 0.5 GB）
+- 全深度扫描，不限制层数（历史教训：旧的 MaxDepth=4 截断曾把 96 GB 用户数据
+  误报为"不可访问系统区域"，导致用户误判）
+- 无法访问的目录逐个列出并计数，绝不并入一个模糊的大桶
+
+呈现结论时，先给用户这张对账表（summarize.py 会自动生成），再谈清理建议。
+
 ## Working Directory
 
 All script paths in this document are relative to the skill root directory.
-Before running any command, `cd` to the skill root:
+The skill path contains spaces (`Disk Space Analyzer`), so **always quote
+absolute paths** in shell commands:
 
-```powershell
+```bash
 cd "C:\Users\dsk\.agents\skills\Disk Space Analyzer"
+python "C:\Users\dsk\.agents\skills\Disk Space Analyzer\scripts\scan.py" --drive C --out-dir "C:\Users\xxx\C盘分析"
 ```
 
-Alternatively, use absolute paths for every script invocation.
-
-## Core Principle
+## 核心原则
 
 Do not treat disk management as "delete large files." Treat it as:
 
-1. Diagnose storage pressure across all drives.
+1. Diagnose storage pressure across all drives (完整对账).
 2. Explain why space is full in plain language.
 3. Ask user-level decision questions.
 4. Produce safe, recommended, archive, and deep plans.
@@ -56,198 +67,153 @@ scripts:
 | `archive` | Archive/consolidation (old projects, duplicates, large files) | No, per-item confirmation |
 | `deep` | System-level changes, admin required | No, explicit per-item confirmation |
 
+## 编码与调用约定（重要）
+
+- 所有 Python 脚本已内置 `sys.stdout.reconfigure(encoding="utf-8")`，
+  直接运行即可，**无需** `chcp 65001`，PowerShell/Git Bash 管道下中文均正常。
+- 直接用 `python scripts/xxx.py` 调用（路径含空格要加引号）；
+  **不要**用 `Start-Process` 包一层。
+- 长任务（扫描）每 2 秒输出一行进度 `[进度] 12s · 45,678 目录 · ...`，
+  结束时打印 `=== SCAN COMPLETE ===` / `=== CLEANUP COMPLETE ===` 标记行，
+  便于轮询判断是否卡住。
+- 日志一律带时间戳写入输出目录：`cleanup_<时间戳>.json`（真实执行）、
+  `cleanup_dryrun_<时间戳>.json`（预览，绝不覆盖真实记录）、
+  `cleanup_log_latest.json`（最新一次真实执行的稳定指针）。
+  脚本结束时都会打印日志的绝对路径。
+
 ## When To Use Which Workflow
 
-### User asks for disk cleanup / C drive full / space optimization
+### 用户问磁盘清理 / C 盘满了 / 空间优化
 
-Use the V2 full workflow:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\scan_all_drives.ps1 -OutDir <output-dir> -MaxDepth 4
-python scripts\plan_cleanup.py <output-dir>\all_drives_scan.json --output <output-dir>\cleanup_plan.json
-python scripts\build_multi_report.py <output-dir>\all_drives_scan.json --output <output-dir>\multi_report.html
-```
-
-Then read `cleanup_plan.json`, summarize the cause, ask the generated decision
-questions, and present the four management buckets.
-
-### User explicitly asks to scan one drive
-
-Use the single-drive workflow:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\scan_disk.ps1 -Drive C -OutDir <output-dir> -MaxDepth 4
-python scripts\inject_recommendations.py <output-dir>\scan_data.json
-python scripts\build_report.py <output-dir>\scan_data.json --output <output-dir>\report.html
-```
-
-### User wants only a report
-
-Scan and generate the HTML report. Do not clean anything.
-
-### User wants safe cleanup
-
-1. Generate the management plan.
-2. Present the `safe` bucket to the user.
-3. After confirmation, execute using `execute_cleanup.py`:
+标准三步（全盘诊断，推荐）：
 
 ```bash
-python scripts\execute_cleanup.py <output-dir>\cleanup_plan.json --bucket safe
+# 1. 扫描全部固定硬盘（约每盘 0.5~1 分钟，全深度）
+python scripts/scan.py --all --out-dir "<output-dir>"
+
+# 2. 注入建议 + 生成决策计划（对每份 <盘>_drive/scan_data.json 自动处理）
+python scripts/inject_recommendations.py "<output-dir>\C_drive\scan_data.json"
+python scripts/plan_cleanup.py "<output-dir>\all_drives_scan.json" --output "<output-dir>\cleanup_plan.json"
+
+# 3. 一键人类可读结论（直接转述给用户）
+python scripts/summarize.py "<output-dir>\C_drive\scan_data.json"
 ```
+
+然后读 `cleanup_plan.json`，总结原因、问决策问题、给出四桶方案。
+
+### 用户只要求扫一个盘
+
+```bash
+python scripts/scan.py --drive C --out-dir "<output-dir>"
+python scripts/inject_recommendations.py "<output-dir>\scan_data.json"
+python scripts/plan_cleanup.py "<output-dir>\scan_data.json" --output "<output-dir>\cleanup_plan.json"
+python scripts/summarize.py "<output-dir>\scan_data.json"
+python scripts/build_report.py "<output-dir>\scan_data.json" --output "<output-dir>\report.html"
+```
+
+### 用户要更准的系统区数字
+
+非管理员扫描会有约 2~6 GB 无法访问目录（系统还原点、部分受保护目录）。
+如需细分，用**管理员权限**重跑 `scan.py`（会自动调 `vssadmin` 测量卷影副本，
+并可进入 System Volume Information）：
+
+```bash
+# 管理员终端中
+python scripts/scan.py --drive C --out-dir "<output-dir>"
+```
+
+### 用户只要报告、不清理
+
+只跑扫描 + build_report.py。生成的 report.html 已内联 Chart.js，
+**双击即可用浏览器打开**，包含：对账瀑布表（各项之和=已用）、
+分类环形图、任意深度下钻树、Top 目录/文件表、四桶建议。
+
+### 用户要安全清理
+
+1. 生成管理计划（同上）。
+2. 先 dry-run 预览（会列出每个路径 [OK]/[SKIP+原因]，白名单外的路径
+   提前可见，不会静默跳过）：
+
+```bash
+python scripts/execute_cleanup.py "<output-dir>\cleanup_plan.json" --bucket safe --dry-run
+```
+
+3. 用户确认"保守清理"后执行：
+
+```bash
+python scripts/execute_cleanup.py "<output-dir>\cleanup_plan.json" --bucket safe
+```
+
+执行输出会诚实对比"预计 X GB → 实际释放 Y GB"，被占用跳过的文件会
+计数并提示"关闭浏览器后重跑可释放更多"。
 
 Never include system behavior changes, data deletion, app migrations,
 or virtual disk deletion in safe cleanup.
 
-### User wants to migrate files to another drive
+### 用户要迁移文件到其他盘
 
-1. Generate the management plan.
+1. 生成管理计划。
 2. Present the `recommended` bucket migration actions to the user.
 3. After confirmation, execute using `execute_migration.py`:
 
 ```bash
 # Dry run first
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket recommended --target-drive D --dry-run
+python scripts/execute_migration.py "<output-dir>\cleanup_plan.json" --bucket recommended --target-drive D --dry-run
 
 # Execute migration
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket recommended --target-drive D
+python scripts/execute_migration.py "<output-dir>\cleanup_plan.json" --bucket recommended --target-drive D
 
 # With symlink (keeps original path working)
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket recommended --target-drive D --symlink
+python scripts/execute_migration.py "<output-dir>\cleanup_plan.json" --bucket recommended --target-drive D --symlink
 ```
 
 For app-specific migrations (WeChat, QQ, Steam, Epic), `execute_migration.py`
 prints step-by-step application-level guides instead of moving files directly.
 
-### User wants to archive old projects / large files
+### 用户要归档旧项目 / 大文件
 
-1. Generate the management plan.
+1. 生成管理计划。
 2. Present the `archive` bucket actions to the user.
-3. After confirmation, execute using `execute_migration.py` with archive mode:
+3. After confirmation:
 
 ```bash
-# Archive (compress + move, delete original)
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket archive --target-drive D --mode archive
-
-# Archive but keep original (for safety)
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket archive --target-drive D --mode archive --symlink
+python scripts/execute_migration.py "<output-dir>\cleanup_plan.json" --bucket archive --target-drive D --mode archive
 ```
 
-## V2 Workflow
-
-### Step 1: Full-drive inventory
-
-Prefer scanning all fixed drives because Windows space problems are often
-multi-drive imbalance problems: C: is full while D:/E: have room for migration.
-
-Use:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\scan_all_drives.ps1 -OutDir <output-dir> -MaxDepth 4 -MinLargeMB 100
-```
-
-If PowerShell 7 (`pwsh`) is installed, the scanner automatically uses it for
-parallel scanning (4-way parallel on top-level directories). On Windows
-PowerShell 5.1, it falls back to sequential mode.
-
-Outputs:
-
-- `<drive>_drive\scan_data.json` for each scanned drive
-- `all_drives_scan.json` with pressure summary and per-drive references
-
-Use `-IncludeRemovable` only if the user asks to include USB/removable drives.
-
-### Step 2: Classify and plan
-
-Run:
+### Interactive Web UI (with deletion buttons)
 
 ```bash
-python scripts\plan_cleanup.py <output-dir>\all_drives_scan.json --output <output-dir>\cleanup_plan.json
+python scripts/server.py --plan "<output-dir>\cleanup_plan.json" --scan "<output-dir>\scan_data.json"
 ```
 
-The plan contains:
+The server prints a URL (`http://127.0.0.1:PORT/`) to open in the browser.
 
-- `summary`: tight drives, roomy drives, estimated recoverable space per bucket
-- `questions`: user-level questions to ask
-- `buckets.safe`: conservative cleanup actions
-- `buckets.recommended`: migration/optimization actions needing confirmation
-- `buckets.archive`: archive/consolidation actions needing confirmation
-- `buckets.deep`: system-level or invasive actions
+**Three-tier allowlist:**
+| Button | Can act on |
+|--------|-----------|
+| 🗑️ Permanently delete (rm) | `safe` (green) tier only |
+| ♻️ Move to Recycle Bin (trash) | `safe` + `recommended` (green + yellow) |
+| 🔗 Show in Explorer (open) | all tiers |
 
-### Step 3: Explain the cause
-
-Give a short natural-language diagnosis:
-
-- Which drive is under pressure
-- Which drive can receive migrated data
-- Top causes: system files, user downloads, chat files, WSL/Docker, games,
-  models, browser/app caches, Windows updates, old project artifacts,
-  duplicate dependencies
-
-Avoid dumping raw paths first. Start with "why this happened."
-
-### Step 4: Ask decision questions
-
-Read `references/decision-interview.md` when cleanup decisions are needed.
-Ask only questions the user can answer:
-
-- Do you still use WSL/Docker/this game/this software?
-- Can downloads/chat files/models move to D:/E:?
-- Are old projects still needed? Can they be archived?
-- Is it OK to close WeChat/browser/Docker while cleaning/migrating?
-- Do you accept a reboot?
-- Do you want only no-risk cleanup?
-
-Do not ask users whether to run raw commands unless they are technical and ask
-for command-level control.
-
-### Step 5: Present four buckets
-
-Use these terms:
-
-1. **保守清理** — does not affect normal function. (safe)
-2. **迁移优化** — usually safe, but requires user confirmation or app closure.
-   Moves data to other drives or optimizes virtual disks. (recommended)
-3. **归档重整** — compress and relocate old data, or consolidate duplicates.
-   (archive)
-4. **深度整理** — changes system behavior, app layout, rollback ability, or
-   requires administrator privileges. (deep)
-
-Each action should include:
-
-- estimated GB
-- why it exists
-- risk
-- whether it needs admin rights
-- whether an app must be closed
-- rollback or recovery note
-
-## User Notification Protocol
-
-Not all operations carry the same risk. The agent must follow this protocol
-to decide what to communicate and when:
+## 用户通知协议
 
 ### MUST inform user (automatic, no blocking)
 
-These happen automatically but the user MUST be told the results:
-
 | Event | How | Script |
 |-------|-----|--------|
-| Scan complete | Print drive-by-drive summary (status, usage bar, top files) | `scan_all_drives.ps1` |
+| Scan complete | `=== SCAN COMPLETE ===` 摘要行 + summarize.py 完整对账表 | `scan.py` |
 | Plan generated | Show four-bucket summary with estimated GB per bucket | Agent presents `cleanup_plan.json` |
-| Cleanup executed | Print per-action result (freed GB, items removed, space before/after) | `execute_cleanup.py` via `SessionLogger` |
-| Migration executed | Print per-action result (moved GB, source→target, space change on both drives) | `execute_migration.py` via `SessionLogger` |
-| App-guided migration | Print step-by-step application instructions (WeChat, QQ, Steam, etc.) | `execute_migration.py` |
-| Any error or skip | Print [SKIP]/[FAIL] with reason | Both executors |
+| Cleanup executed | 每项"预计 vs 实际释放"、跳过数、日志绝对路径 | `execute_cleanup.py` |
+| Migration executed | per-action result, moved GB, space change on both drives | `execute_migration.py` |
+| Any error or skip | [SKIP]/[FAIL]/[WARN] with reason | Both executors |
 
 ### MUST get user confirmation (blocking)
-
-These MUST NOT proceed without explicit user confirmation:
 
 | Action | What user sees | How confirmed |
 |--------|---------------|---------------|
 | Delete (safe bucket) | Full action list with paths, estimated GB, rollback notes | `SessionLogger.confirm_actions()` — user types `yes` |
-| Migrate files | Source path, target path, mode (move/archive), estimated size | `SessionLogger.confirm_actions()` — user types `yes` |
-| Archive + delete original | Compression ratio estimate, original will be deleted | `SessionLogger.confirm_actions()` — user types `yes` |
+| Migrate files | Source path, target path, mode (move/archive), estimated size | `SessionLogger.confirm_actions()` |
+| Archive + delete original | Compression ratio estimate, original will be deleted | `SessionLogger.confirm_actions()` |
 | Deep system changes | Full explanation of system impact | Agent asks in natural language |
 
 The `--yes` / `-y` flag bypasses interactive confirmation for automation
@@ -259,94 +225,18 @@ mode (preview without executing).
 
 ### CAN run in background (no confirmation needed)
 
-These are safe enough to run without per-item confirmation, but results MUST
-still be logged and summarized:
-
 | Action | Why it's safe | Still logged? |
 |--------|--------------|---------------|
 | Scanning drives | Read-only, no modifications | Yes — `session_log.json` |
 | Generating plan | No execution, just analysis | Yes |
-| Dry-run preview | No actual changes | Yes |
+| Dry-run preview | No actual changes | Yes (独立 dryrun 日志) |
 | Building reports | Read-only | Yes |
 
 ### Session logging
 
-All operations across the entire workflow are tracked in a single
-`session_log.json` file. This file accumulates entries across multiple
-script invocations:
-
-```
-session_log.json
-├── scan: scan_complete (drive count, per-drive summary)
-├── user_confirm: confirmed/cancelled (what user approved)
-├── cleanup: cleanup_start → cleanup_complete (actions, freed GB)
-├── migration: migration_start → migration_complete (actions, moved GB)
-└── notify: info/warn/error messages
-```
-
-The agent should read `session_log.json` at the end of a workflow to present
-a comprehensive session summary to the user.
-
-### Step 6: Execute only confirmed actions
-
-**Cleanup execution** — use `execute_cleanup.py` to execute confirmed safe
-actions. This script enforces:
-
-- **Path whitelist validation** — only deletes from known safe roots (Temp,
-  browser cache dirs, package manager caches, Recycle Bin)
-- **Before/after space recording** — logs free space before and after each action
-- **Structured logging** — writes `cleanup_log.json` with per-action results
-- **Forbidden path protection** — refuses to touch user data, system files,
-  virtual disks, browser login data
-
-```bash
-# Dry run first — show what would be deleted
-python scripts\execute_cleanup.py <output-dir>\cleanup_plan.json --bucket safe --dry-run
-
-# Execute safe actions
-python scripts\execute_cleanup.py <output-dir>\cleanup_plan.json --bucket safe
-
-# Execute specific actions by ID
-python scripts\execute_cleanup.py <output-dir>\cleanup_plan.json --action-ids "C-safe-temp-files,C-safe-recycle-bin"
-```
-
-**Migration execution** — use `execute_migration.py` to execute confirmed
-migration actions. This script enforces:
-
-- **Source path whitelist** — only migrates user data (Users\, ProgramData\)
-- **Forbidden migration patterns** — refuses to touch system dirs, Program
-  Files, virtual disks, system files
-- **Target space pre-check** — verifies target drive has enough free space
-- **Process detection** — checks if relevant apps are running before migrating
-- **App-specific guides** — for WeChat/QQ/Steam/Epic, prints step-by-step
-  application-level migration instructions instead of moving files
-- **Symlink support** — `--symlink` creates a link at original path for app
-  compatibility (requires admin or developer mode)
-- **Archive mode** — `--mode archive` compresses with zipfile before moving
-- **Structured logging** — writes `migration_log.json`
-
-```bash
-# Dry run — show what would be migrated
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket recommended --target-drive D --dry-run
-
-# Execute migrations
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket recommended --target-drive D
-
-# Execute archive operations
-python scripts\execute_migration.py <output-dir>\cleanup_plan.json --bucket archive --target-drive D --mode archive
-
-# Manual single migration
-python scripts\execute_migration.py --source "C:\Users\x\Downloads" --target-drive D
-```
-
-For `deep` actions, both executors only print guidance — they do not
-auto-execute them. The agent should present the guidance to the user and help
-them perform the action manually.
-
-After execution:
-
-- re-run scan for affected drive(s) if meaningful
-- rebuild report so it shows before/after results
+All operations are tracked in `session_log.json` in the output directory.
+The agent should read it at the end of a workflow to present a comprehensive
+session summary.
 
 ## Safety Rules
 
@@ -370,111 +260,71 @@ Hard safety boundaries:
 
 ## Scripts
 
-### `scripts/scan_disk.ps1`
+### `scripts/scan.py` （主扫描器）
 
-Single-drive scanner. Uses .NET `System.IO.Directory` API for speed.
-Automatically detects PowerShell version: on PS 7+ uses `EnumerationOptions` +
-parallel scanning (4-way); on PS 5.1 falls back to `GetFileSystemEntries` +
-sequential mode. Also performs targeted deep scans of known cache locations
-(browser caches, package manager caches, Temp, Recycle Bin) that are beyond
-`MaxDepth 4`, so `inject_recommendations.py` can detect them.
+全深度、完整对账的多线程扫描器。**取代 scan_disk.ps1 / scan_all_drives.ps1**
+（旧 PS 扫描器已弃用：MaxDepth=4 截断导致大面积漏计、PS5.1 顺序模式极慢）。
 
-Produces `scan_data.json` with `tree`, `flattened`, `large_files`, `categories`,
-and `recommendations`.
+- `os.scandir` + 线程池：整盘百万级文件约 20~60 秒
+- 无深度限制，跳过 junction/符号链接防止重复计数
+- 分类体系互斥完备：每字节恰好归一类，对账残差单列
+- 无权限目录逐个记录（`denied_dirs`），管理员权限下自动测量卷影副本
+- 进度每 2 秒一行；`meta` 记录 admin/error_count/denied_count
+- 树按 10MB 阈值剪枝（`--min-node-mb` 可调），但节点大小是全深度子树总量
 
-Useful options:
-
-```powershell
--Drive C
--OutDir <output-dir>
--MaxDepth 3   # faster overview
--MaxDepth 4   # deeper default
--MinLargeMB 100
+```bash
+python scripts/scan.py --drive C --out-dir "<dir>"          # 单盘
+python scripts/scan.py --all --out-dir "<dir>"              # 全部固定盘
+# 选项: --min-large-mb 100  --min-node-mb 10  --max-workers 8
 ```
 
-The `meta` section includes `ps_version` and `error_count` so the agent can
-report if some directories were inaccessible.
+### `scripts/summarize.py` （一键人类可读结论）
 
-### `scripts/scan_all_drives.ps1`
-
-All fixed-drive scanner. Calls `scan_disk.ps1` once per drive and produces
-`all_drives_scan.json`. Automatically prefers `pwsh` (PS7) when available.
+从 scan_data.json 直接打印：盘概况、**完整对账表（各项之和=实际已用）**、
+"其中"交叉透视（WSL/node_modules/聊天文件/模型等）、Top 目录/文件、
+四桶建议汇总。Agent 直接把输出转述给用户即可，不需要手写解析脚本。
 
 ### `scripts/inject_recommendations.py`
 
-Analyzes `scan_data.json` and injects data-driven management recommendations.
-Does not hardcode any app names or fixed estimates — all recommendations are
-derived from actual scan data (path patterns, file sizes, category matching).
-
-Generates four categories of recommendations:
-
-- **safe**: temp files, browser cache, package manager cache, recycle bin
-- **recommended**: migration (chat files, game libraries, models, downloads),
-  optimization (WSL compact, Docker prune, duplicate Chromium)
-- **archive**: old project artifacts (node_modules, target, dist), large
-  installers/ISOs, duplicate node_modules, multi-version SDKs
-- **deep**: hibernation, pagefile, Windows update cache
-
-Includes automatic deduplication: same-path nodes are merged (keeping the
-deeper one), and parent-child nesting is resolved.
+Analyzes `scan_data.json` and injects data-driven management recommendations
+into four buckets. Path-pattern based; no hardcoded estimates.
 
 ### `scripts/plan_cleanup.py`
 
-Builds a decision-oriented plan from either `all_drives_scan.json` or
-`scan_data.json`. It does not delete or move anything. Resolves relative
-`scan_json` paths with multi-strategy fallback for robustness.
+Builds a decision-oriented plan from `all_drives_scan.json` or
+`scan_data.json`. Read-only.
 
 ### `scripts/execute_cleanup.py`
 
-Safely executes confirmed cleanup actions from `cleanup_plan.json`.
+Safely executes confirmed cleanup actions.
 
-- Validates all paths against a whitelist before deleting
-- Records free space before and after each action
-- Writes structured `cleanup_log.json`
-- Only auto-executes `safe` bucket; other buckets only print guidance
-- Supports `--dry-run` to preview without deleting
-- Uses ASCII-only output for Windows console compatibility
+- **执行前预览**：每个路径 [OK]/[SKIP+原因] 提前列出，无静默跳过
+- **诚实汇报**：预计 vs 实际释放；被占用文件计数 + "关闭应用后重跑"提示
+- **日志带时间戳**：`cleanup_<ts>.json` / `cleanup_dryrun_<ts>.json` 分离，
+  真实记录永不被 dry-run 覆盖；另写 `cleanup_log_latest.json` 稳定指针
+- 浏览器进程检测：清理浏览器缓存前提示关闭
+- Path whitelist + forbidden patterns; records free space before/after
 
 ### `scripts/execute_migration.py`
 
-Safely executes confirmed migration and archive actions from
-`cleanup_plan.json`. Complements `execute_cleanup.py` — cleanup deletes
-rebuildable data, migration relocates useful-but-large data.
-
-- **Source path whitelist**: only migrates from `Users\` and `ProgramData\`
-- **Forbidden patterns**: refuses system dirs, Program Files, .vhdx, etc.
-- **Target space pre-check**: verifies target drive has enough space
-- **Process detection**: checks if related apps are running
-- **App-specific guides**: WeChat/QQ/Steam/Epic get step-by-step instructions
-- **Two modes**: `move` (direct move) and `archive` (compress + move)
-- **Symlink support**: `--symlink` creates link at original path
-- **Structured logging**: writes `migration_log.json`
-- Supports `--dry-run` to preview without moving
-- Can be used with `--source` for manual single-path migration
-
-```bash
-# From plan
-python scripts\execute_migration.py cleanup_plan.json --bucket recommended --target-drive D
-python scripts\execute_migration.py cleanup_plan.json --bucket archive --target-drive D --mode archive
-
-# Manual
-python scripts\execute_migration.py --source "C:\Users\x\Downloads" --target-drive D
-python scripts\execute_migration.py --source "C:\Users\x\old_project" --target-drive D --mode archive
-```
+Safely executes confirmed migration and archive actions. Source whitelist
+(Users\, ProgramData\), forbidden patterns, target space pre-check, process
+detection, app-specific guides (WeChat/QQ/Steam/Epic), symlink support,
+archive mode, structured `migration_log.json`.
 
 ### `scripts/build_report.py`
 
-Generates the single-drive HTML report.
+Generates the single-drive HTML report. Chart.js 与 treemap 插件直接内联，
+静态 report.html 双击可开；首页是"已用容量完整构成 · 对账"瀑布表。
 
 ### `scripts/build_multi_report.py`
 
-Generates a multi-drive comparison HTML report from `all_drives_scan.json`.
-Shows all drives side by side with pressure analysis, per-drive categories,
-four-bucket recommendation summary, and a **migration decision matrix** that
-classifies each migration candidate as:
-- Direct move (user data)
-- Archive move (installers, ISOs)
-- App-guided migration (WeChat, QQ, Steam, Epic)
+Multi-drive comparison report from `all_drives_scan.json`.
+
+### `scripts/server.py`
+
+Interactive web server (report + deletion panel). Reuses
+`build_report.py:build_report_data()`.
 
 ## Output Contract
 
@@ -483,20 +333,29 @@ classifies each migration candidate as:
 ```json
 {
   "meta": {
-    "drive": "C",
-    "scan_time": "2026-06-29 20:34:55",
-    "duration_sec": 57.2,
-    "total_dirs": 8432,
-    "total_files": 124581,
-    "min_large_mb": 100,
-    "ps_version": "7.4.0",
-    "error_count": 12
+    "drive": "C", "scan_time": "2026-08-27 20:06:10",
+    "duration_sec": 22.5, "total_dirs": 166362, "total_files": 1138725,
+    "scanner": "python-scandir-v2", "admin": false,
+    "error_count": 0, "denied_count": 138
   },
-  "drive_info": {"total_gb": 199.17, "used_gb": 135.45, "free_gb": 63.72, "pct_used": 68.0},
-  "tree": [],
-  "flattened": [],
-  "large_files": [],
-  "categories": [],
+  "drive_info": {"total_gb": 199.17, "used_gb": 153.44, "free_gb": 45.73,
+                  "pct_used": 77.0, "used_bytes": 164803581952},
+  "reconciliation": {
+    "used_bytes": 164803581952, "scanned_bytes": 158785000000,
+    "unaccounted_gb": 5.59, "unaccounted_pct": 3.6,
+    "denied_count": 138, "sum_check": "ok",
+    "rows": [{"label": "用户 AppData\\Local", "size_gb": 51.7, "pct": 33.7,
+               "kind": "category", "note": "..."},
+              {"label": "无法访问目录 + NTFS 开销", "size_gb": 5.6,
+               "kind": "residual", "note": "..."}]
+  },
+  "categories": [{"name": "user_local", "display": "用户 AppData\\Local",
+                   "size_gb": 51.7, "pct": 33.7, "note": "..."}],
+  "tree": [{"path": "C:\\Users", "size_gb": 97.67, "pct": 63.7,
+             "file_count": 900000, "children": []}],
+  "flattened": [], "largest_dirs": [], "large_files": [],
+  "notable": [{"name": "WSL 虚拟磁盘目录", "size_gb": 13.3, "count": 5}],
+  "denied_dirs": ["C:\\System Volume Information"],
   "recommendations": {"safe": [], "recommended": [], "archive": [], "deep": []}
 }
 ```
@@ -505,109 +364,30 @@ classifies each migration candidate as:
 
 ```json
 {
-  "meta": {"scan_time": "2026-06-29 21:30:00", "duration_sec": 120.0},
+  "meta": {"scan_time": "...", "duration_sec": 120.0, "scanner": "python-scandir-v2"},
   "drives": [
-    {"drive": "C", "scan_json": "C_drive/scan_data.json", "free_gb": 12.4, "status": "critical"}
+    {"drive": "C", "scan_json": "C_drive/scan_data.json",
+     "free_gb": 45.7, "used_gb": 153.4, "pct_used": 77.0, "status": "ok"}
   ],
-  "pressure": {"tight_drives": ["C"], "roomy_drives": ["D"]}
+  "pressure": {"tight_drives": [], "roomy_drives": ["D"]}
 }
 ```
 
-### `cleanup_plan.json`
+### `cleanup_plan.json` / `cleanup_<ts>.json` / `migration_log.json`
 
-```json
-{
-  "summary": {
-    "drive_count": 2,
-    "tight_drives": ["C"],
-    "roomy_drives": ["D"],
-    "estimated_safe_gb": 5.2,
-    "estimated_recommended_gb": 40.0,
-    "estimated_archive_gb": 15.0,
-    "estimated_deep_gb": 12.0
-  },
-  "questions": [],
-  "actions": [],
-  "buckets": {
-    "safe": [],
-    "recommended": [],
-    "archive": [],
-    "deep": []
-  }
-}
-```
-
-### `cleanup_log.json`
-
-Written by `execute_cleanup.py` after execution:
-
-```json
-{
-  "cleanup_time": "2026-06-29 20:41:42",
-  "total_freed_gb": 0.26,
-  "action_count": 2,
-  "dry_run": false,
-  "results": [
-    {
-      "name": "清理临时文件 (Temp)",
-      "action_id": "C-safe-temp-files",
-      "bucket": "safe",
-      "status": "executed",
-      "freed_gb": 0.26,
-      "removed_items": 1719,
-      "skipped_items": 40,
-      "free_before_gb": 63.62,
-      "free_after_gb": 63.88,
-      "errors": []
-    }
-  ]
-}
-```
-
-### `migration_log.json`
-
-Written by `execute_migration.py` after execution:
-
-```json
-{
-  "migration_time": "2026-06-29 22:00:00",
-  "target_drive": "D",
-  "mode": "move",
-  "total_moved_gb": 25.5,
-  "manual_guide_count": 2,
-  "action_count": 3,
-  "dry_run": false,
-  "results": [
-    {
-      "name": "迁移聊天文件",
-      "status": "manual_guide",
-      "app_name": "微信",
-      "guide": "1. 打开微信 -> 设置 -> 文件管理 -> 更改\n2. ..."
-    },
-    {
-      "name": "整理下载/桌面大文件",
-      "status": "migrated",
-      "source": "C:\\Users\\xxx\\Downloads",
-      "target": "D:\\Migrated\\xxx\\Downloads",
-      "moved_size_gb": 12.3,
-      "source_free_before_gb": 12.4,
-      "source_free_after_gb": 24.7,
-      "target_free_before_gb": 500.0,
-      "target_free_after_gb": 487.7,
-      "symlink_created": false
-    }
-  ]
-}
-```
+与旧版结构一致；cleanup 日志新增字段：`estimated_gb`（预计）、`freed_gb`
+（实际）、`locked_skipped`（被占用跳过数）。dry-run 日志文件名前缀为
+`cleanup_dryrun_`。
 
 ## Human-Readable Response Pattern
 
 When presenting results, prefer:
 
-1. "为什么满了"
+1. "为什么满了"（先给完整对账表：各项之和 = 实际已用）
 2. "现在能安全释放多少"（保守清理）
 3. "如果愿意迁移/归档，还能释放多少"（迁移+归档）
 4. "我需要你决定的几件事"
 5. "确认后我会执行并复查"
 
 Avoid leading with raw tables unless the user asks for details.
+对账表里超过 5% 的"无法访问+NTFS"残差要主动说明，并建议管理员复扫。

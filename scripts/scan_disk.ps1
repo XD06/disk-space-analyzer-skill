@@ -1,5 +1,9 @@
 ﻿param([string]$Drive="C",[string]$OutDir=".",[int]$MinLargeMB=100, [int]$MaxDepth=4)
 
+# ⚠️ 已弃用（2026-08）：本脚本 MaxDepth=4 截断导致大面积漏计（曾把 96 GB 用户
+# 数据误报为"不可访问系统区域"），且 PS5.1 顺序模式极慢（6 分钟以上）。
+# 请改用：python scan.py --drive C --out-dir <目录>  （全深度、完整对账、约 20-60 秒）
+
 # ─── 初始化 ──────────────────────────────────────────────────
 $ErrorActionPreference = "SilentlyContinue"
 $startTime = Get-Date

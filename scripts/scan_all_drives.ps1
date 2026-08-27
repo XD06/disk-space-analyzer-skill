@@ -5,6 +5,9 @@ param(
     [switch]$IncludeRemovable
 )
 
+# ⚠️ 已弃用（2026-08）：深度截断 + 慢。请改用：
+#   python scan.py --all --out-dir <目录>
+
 $ErrorActionPreference = "SilentlyContinue"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $scanScript = Join-Path $scriptDir "scan_disk.ps1"
